@@ -2,12 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [unreleased]
+## [0.6.1]
 
-### 🐛 Bug Fixes
+### 💼 Other
 
-- Warn when FFmpeg is missing for native live video in `aa tui` and `aa web`.
-
+- Warn when ffmpeg is missing
 ## [0.6.0]
 
 ### 💼 Other
