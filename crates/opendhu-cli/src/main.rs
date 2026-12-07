@@ -57,6 +57,7 @@ enum Command {
     Gui,
     /// Show the head unit in this terminal (needs kitty graphics: kitty, Ghostty, WezTerm)
     ///
+    /// Live video from the native backend needs ffmpeg.
     /// Without a running session, starts one with these options and stops it when you quit.
     Tui {
         #[command(flatten)]
@@ -64,6 +65,7 @@ enum Command {
     },
     /// Show the head unit in a browser, served on 127.0.0.1
     ///
+    /// Live video from the native backend needs ffmpeg.
     /// Without a running session, starts one with these options and stops it when you quit.
     Web {
         /// Port to serve on [default: 8766, or any free port if that is taken]
@@ -372,12 +374,18 @@ fn launch_gui() -> Result<u8> {
 /// Show a running session in a viewer. Without one, start a session with `start`, run the viewer,
 /// and stop that session when the viewer exits, so the viewer never leaves a phone session behind.
 fn view(binary: &str, target: &str, args: &[String], start: StartArgs) -> Result<u8> {
-    if running_session().is_some() {
+    if let Some(session) = running_session() {
         if start != StartArgs::default() {
             eprintln!(
                 "note: a session is already running, so the start options are ignored; \
                  `aa session stop` ends it"
             );
+        }
+        if session
+            .details
+            .is_some_and(|details| details.head_unit.backend == "native")
+        {
+            warn_missing_viewer_ffmpeg();
         }
         return launch_with(binary, target, args);
     }
@@ -385,8 +393,12 @@ fn view(binary: &str, target: &str, args: &[String], start: StartArgs) -> Result
     if !installed(&program) {
         return Err(missing_viewer(&program, target, "not found"));
     }
+    let req = session_request(start)?;
+    if req.backend == BackendKind::Native {
+        warn_missing_viewer_ffmpeg();
+    }
     eprintln!("No session is running; starting one. It stops when the viewer exits.");
-    let started = start_session(start)?.session_id;
+    let started = start_session(&req)?.session_id;
     let result = run_viewer(&program, target, args);
     // Stop only the session started here: the viewer may have outlived it, or another took its place.
     if running_session().is_some_and(|s| s.session_id == started) {
@@ -396,6 +408,14 @@ fn view(binary: &str, target: &str, args: &[String], start: StartArgs) -> Result
         }
     }
     result
+}
+
+fn warn_missing_viewer_ffmpeg() {
+    if opendhu_native::find_ffmpeg().is_none() {
+        eprintln!(
+            "warning: ffmpeg not found; install it to show live video (macOS: brew install ffmpeg)"
+        );
+    }
 }
 
 fn running_session() -> Option<SessionStatus> {
@@ -448,8 +468,8 @@ fn launch_with(binary: &str, target: &str, args: &[String]) -> Result<u8> {
     Err(missing_viewer(&program, target, &error.to_string()))
 }
 
-/// Start a session through the daemon, starting the daemon first if none answers.
-fn start_session(start: StartArgs) -> Result<SessionStatus> {
+/// Resolve CLI and config settings before handing the request to the daemon.
+fn session_request(start: StartArgs) -> Result<StartRequest> {
     let StartArgs {
         backend,
         dhu,
@@ -490,7 +510,7 @@ fn start_session(start: StartArgs) -> Result<SessionStatus> {
         }
         None
     };
-    let req = StartRequest {
+    Ok(StartRequest {
         backend: backend.into(),
         native_tcp,
         native_resolution,
@@ -510,8 +530,12 @@ fn start_session(start: StartArgs) -> Result<SessionStatus> {
         } else {
             reverse
         },
-    };
-    expect_session(daemon_ctl::ensure()?.start(&req)?.session)
+    })
+}
+
+/// Start a session through the daemon, starting the daemon first if none answers.
+fn start_session(req: &StartRequest) -> Result<SessionStatus> {
+    expect_session(daemon_ctl::ensure()?.start(req)?.session)
 }
 
 fn setup_gearhead(
@@ -616,7 +640,7 @@ fn run(cli: Cli) -> Result<u8> {
         Command::Session {
             action: SessionAction::Start(start),
         } => {
-            print_session(&start_session(start)?, json);
+            print_session(&start_session(&session_request(start)?)?, json);
             Ok(0)
         }
         Command::Session {

@@ -28,7 +28,8 @@ local HTTP API. Anything you can do by hand, a script or a coding agent can do t
 
 ## Install
 
-You need `adb` and `ffmpeg`. Tests that read the screen also need `tesseract` with English data.
+You need `adb` to connect a device. Install `ffmpeg` for native live viewing, screenshots, and recording.
+Tests that read the screen also need `tesseract` with English data.
 
 Each release has prebuilt binaries for macOS (Apple Silicon) and Linux (x86_64, arm64; glibc 2.35 or newer,
 so Ubuntu 22.04+). One installer per binary puts it in `~/.cargo/bin`:
@@ -75,7 +76,8 @@ aa session stop
 ```
 
 `aa tui` and `aa web` stop a session they started when you quit them, and leave one you started yourself
-running.
+running. They warn at startup if FFmpeg is missing for native live video. `aa session start` and Google's
+DHU window can run without FFmpeg.
 
 Touch, live view, audio and phone-confirmed video focus need the native backend. Use `aa session start --dhu` for
 Google's DHU (install `extras;google;auto` with the Android SDK). `aa session start --reverse PORT` restores an ADB

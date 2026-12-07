@@ -270,7 +270,7 @@ fn native_checks(out: &mut Vec<Check>) {
         None => check(
             Level::Info,
             "ffmpeg",
-            "not found; the native backend needs it for screenshots (macOS: brew install ffmpeg)",
+            "not found; needed for native live view, screenshots and recording (macOS: brew install ffmpeg)",
         ),
     });
 }

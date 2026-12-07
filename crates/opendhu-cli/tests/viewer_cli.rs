@@ -71,10 +71,33 @@ fn tui_starts_a_session_when_none_is_running_and_stops_it_on_exit() {
         "{}",
         text(&output)
     );
+    assert!(!text(&output).contains("ffmpeg"), "{}", text(&output));
     assert!(
         !has_session(&s),
         "the session started for the viewer must stop with it"
     );
+}
+
+#[test]
+fn tui_reports_missing_ffmpeg_before_starting_native_projection() {
+    let s = Sandbox::new();
+    let cli = cli_with_fake_tui(&s, "exit 0");
+    let output = run(
+        &s,
+        &cli,
+        &["tui", "--backend", "native", "--dhu-path", "/unused/dhu"],
+        &s.scratch("seen"),
+    );
+    assert_eq!(code(&output), 2, "{}", text(&output));
+    let output = text(&output);
+    let warning = output.find("ffmpeg not found");
+    let start = output.find("starting one").expect(&output);
+    if opendhu_native::find_ffmpeg().is_none() {
+        assert!(warning.is_some_and(|i| i < start), "{output}");
+    } else {
+        assert!(warning.is_none(), "{output}");
+    }
+    assert!(!has_session(&s));
 }
 
 #[test]
