@@ -5,7 +5,7 @@
 # error if a DHU or openDHU daemon is already running, so they never touch someone else's session.
 
 .PHONY: help all build build-release tag release ensure-git-cliff ensure-cargo-release \
-        install install-release install-debug install-cli install-native install-gui install-tui install-web install-skill \
+        install install-debug install-cli install-native install-gui install-tui install-web install-skill \
         clean test check fmt lint run daemon gui web doctor stop demo vendor-check validate-examples \
         hw hw-dhu hw-native docker-build docker-test
 
@@ -48,7 +48,6 @@ help:
 	@echo
 	@echo "  Install"
 	@echo "    install             aa, opendhu-native-hu, opendhu-gui, opendhu-tui and opendhu-web (release)"
-	@echo "    install-release     alias for install"
 	@echo "    install-debug       the same, debug (development only)"
 	@echo "    install-skill       aa skill install: the agent skill into ~/.claude/skills and ~/.agents/skills"
 	@echo "    install-cli | install-native | install-gui | install-tui | install-web   one of them"
@@ -153,8 +152,6 @@ validate-examples: build
 	done; echo "validate-examples: all examples parse"
 
 install: install-cli install-native install-gui install-tui install-web
-
-install-release: install
 
 install-debug: INSTALL_FLAGS := --debug
 install-debug: install
