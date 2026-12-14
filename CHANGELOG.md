@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0]
+
+### 🚀 Features
+
+- Make install use the release recipe
+
+### 💼 Other
+
+- Send one wheel scroll at a time so taps are not stuck behind queued swipes
 ## [0.6.1]
 
 ### 💼 Other
