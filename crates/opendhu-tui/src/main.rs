@@ -10,6 +10,8 @@ mod video;
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -254,6 +256,15 @@ fn spawn_status(tx: Sender<Msg>) {
     });
 }
 
+/// Clears its flag when dropped.
+struct Done(Arc<AtomicBool>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 struct App<'a> {
     tx: Sender<Msg>,
     terminal: &'a Terminal,
@@ -262,6 +273,10 @@ struct App<'a> {
     note: Option<(String, Instant)>,
     pixel_mouse: bool,
     press: Option<(Instant, (u32, u32))>,
+    /// A wheel scroll is on its way to the phone. Wheel events that come meanwhile are dropped:
+    /// the daemon runs input in order, so queued scrolls would replay long after the wheel stopped
+    /// and hold up taps behind them.
+    scrolling: Arc<AtomicBool>,
     /// What is on screen now, so a change redraws and an unchanged tick draws nothing.
     drawn: Option<(term::Size, Layout, Chrome)>,
     log: Option<Log>,
@@ -284,6 +299,7 @@ impl<'a> App<'a> {
             note: None,
             pixel_mouse: false,
             press: None,
+            scrolling: Arc::default(),
             drawn: None,
             log,
             canvas: kitty::Canvas::default(),
@@ -492,6 +508,9 @@ impl<'a> App<'a> {
                 let Some(at) = layout.screen_at(px, false) else {
                     return;
                 };
+                if self.scrolling.swap(true, Ordering::AcqRel) {
+                    return;
+                }
                 let reach = layout.screen.1 / 3;
                 // Wheel up shows what is above: drag the content down.
                 let (from_y, to_y) = if kind == Mouse::WheelUp {
@@ -505,7 +524,10 @@ impl<'a> App<'a> {
                         at.1.saturating_sub(reach / 2),
                     )
                 };
+                // Cleared when the call ends, however it ends (even if the daemon is unreachable).
+                let done = Done(Arc::clone(&self.scrolling));
                 self.act("scroll", move |c| {
+                    let _done = done;
                     c.swipe((at.0, from_y), (at.0, to_y), Duration::from_millis(250))
                         .and_then(|r| checked(r.result.status, &r.result.evidence))
                 });

@@ -181,18 +181,20 @@ screen.addEventListener("pointerup", (ev) => {
 });
 screen.addEventListener("pointercancel", () => { press = null; });
 
+// One scroll at a time: the daemon runs input in order, so wheel events (a trackpad sends dozens
+// per flick) that queued up would replay as a long run of swipes, with taps stuck behind them.
 let wheelBusy = false;
 screen.addEventListener("wheel", (ev) => {
   ev.preventDefault();
   const at = phonePoint(ev);
   if (!at || wheelBusy) return;
   wheelBusy = true;
-  setTimeout(() => { wheelBusy = false; }, 300);
   const reach = Math.floor(session.height / 3), h = session.height - 1;
   const lo = Math.max(0, at[1] - reach / 2), hi = Math.min(h, at[1] + reach / 2);
   // Wheel up shows what is above: drag the content down.
   const [fromY, toY] = ev.deltaY < 0 ? [lo, hi] : [hi, lo];
-  post("/api/swipe", { from: [at[0], Math.round(fromY)], to: [at[0], Math.round(toY)], durationMs: 250 }, "scroll");
+  post("/api/swipe", { from: [at[0], Math.round(fromY)], to: [at[0], Math.round(toY)], durationMs: 250 }, "scroll")
+    .finally(() => { wheelBusy = false; });
 }, { passive: false });
 
 // --- buttons and keys ------------------------------------------------------
