@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.8.0]
+
+### 💼 Other
+
+- Project a car's screen from its DHU ini on the native head unit
 ## [0.7.0]
 
 ### 🚀 Features
