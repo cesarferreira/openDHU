@@ -22,6 +22,8 @@ fn launch(mode: &str, ready: Duration) -> Result<NativeBackend, Error> {
         serial: Some("FAKE0001".into()),
         tcp: None,
         resolution: None,
+        margins: None,
+        dpi: None,
     };
     unsafe { std::env::set_var("FAKE_NATIVE_MODE", mode) };
     let r = NativeBackend::launch_with_ready_timeout(&launch, &[] as &[&str], ready);
@@ -139,6 +141,8 @@ fn a_missing_program_is_backend_unavailable() {
         serial: None,
         tcp: None,
         resolution: None,
+        margins: None,
+        dpi: None,
     })
     .err()
     .unwrap();
@@ -287,6 +291,8 @@ fn tcp_endpoint_is_passed_to_the_child_for_this_session() {
         serial: None,
         tcp: Some("127.0.0.1:15277".into()),
         resolution: None,
+        margins: None,
+        dpi: None,
     };
     let script = r#"[ "$OPENDHU_NATIVE_TCP" = "127.0.0.1:15277" ] || exit 9
 printf '%s\n' '{"event":"ready","backend_version":"tcp-test","backend_build":"test"}'

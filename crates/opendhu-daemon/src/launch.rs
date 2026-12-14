@@ -111,12 +111,22 @@ pub fn find_native_hu(
 }
 
 fn resolve_native(req: &StartRequest) -> Result<(NativeLaunch, String)> {
-    if req.dhu_path.is_some() || req.config.is_some() || req.headless {
+    if req.dhu_path.is_some() || req.headless {
         return Err(Error::InvalidArgs(
-            "`dhuPath`, `config` and `headless` belong to the dhu backend; the native backend has no use for them"
+            "`dhuPath` and `headless` belong to the dhu backend; the native backend has no use for them"
                 .into(),
         ));
     }
+    // A DHU `.ini` gives the native head unit the car's screen: video size, margins and dpi.
+    let screen = match &req.config {
+        Some(_) if req.native_resolution.is_some() => {
+            return Err(Error::InvalidArgs(
+                "`config` and `nativeResolution` both set the screen; give one".into(),
+            ));
+        }
+        Some(path) => Some(opendhu_native::dhu_ini::read(path)?),
+        None => None,
+    };
     let env = std::env::var_os("OPENDHU_NATIVE_HU")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
@@ -157,7 +167,12 @@ fn resolve_native(req: &StartRequest) -> Result<(NativeLaunch, String)> {
             program,
             serial: Some(serial.clone()),
             tcp: req.native_tcp.clone(),
-            resolution: req.native_resolution.clone(),
+            resolution: screen
+                .as_ref()
+                .map(|s| s.resolution.to_string())
+                .or_else(|| req.native_resolution.clone()),
+            margins: screen.as_ref().map(|s| s.margins),
+            dpi: screen.and_then(|s| s.dpi),
         },
         serial,
     ))

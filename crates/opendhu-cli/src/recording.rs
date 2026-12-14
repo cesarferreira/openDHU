@@ -43,6 +43,9 @@ fn ffmpeg_args(out: &str) -> Vec<&str> {
         "-hide_banner",
         "-loglevel",
         "error",
+        // Crop exactly where the stream says (a car screen's margins), not to ffmpeg's alignment.
+        "-flags",
+        "unaligned",
         "-f",
         "h264",
         "-use_wallclock_as_timestamps",

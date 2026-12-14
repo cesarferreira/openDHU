@@ -4,6 +4,7 @@
 //! separate process keeps the third-party protocol crate's panics out of the daemon, and the child
 //! exits when this side closes its stdin, so a killed daemon never leaves a head unit behind.
 
+pub mod dhu_ini;
 pub mod protocol;
 
 /// `ffmpeg` on `PATH` or in the usual install directories. The native backend decodes the phone's
@@ -111,6 +112,10 @@ pub struct NativeLaunch {
     pub tcp: Option<String>,
     /// Projected resolution, passed to the head-unit child. None inherits its environment.
     pub resolution: Option<String>,
+    /// Width and height of the video the phone leaves blank: a car screen smaller than the video.
+    pub margins: Option<(u16, u16)>,
+    /// The screen's dpi, declared to the phone.
+    pub dpi: Option<u16>,
 }
 
 /// Only explicit loopback addresses are accepted: this transport is an ADB tunnel.
@@ -176,6 +181,12 @@ impl NativeBackend {
         }
         if let Some(resolution) = &launch.resolution {
             command.env("OPENDHU_NATIVE_RESOLUTION", resolution);
+        }
+        if let Some((width, height)) = launch.margins {
+            command.env("OPENDHU_NATIVE_MARGINS", format!("{width}x{height}"));
+        }
+        if let Some(dpi) = launch.dpi {
+            command.env("OPENDHU_NATIVE_DPI", dpi.to_string());
         }
         let mut child = command
             .args(args)

@@ -171,6 +171,10 @@ pub async fn decode_to_png(stream: Vec<u8>, path: &Path) -> Result<ScreenshotRes
             "-v",
             "error",
             "-nostdin",
+            // Crop exactly where the stream says (a car screen's margins): without this ffmpeg
+            // rounds a left crop down to its memory alignment and keeps part of the margin.
+            "-flags",
+            "unaligned",
             "-f",
             "h264",
             "-i",

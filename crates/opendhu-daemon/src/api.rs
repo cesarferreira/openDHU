@@ -83,6 +83,8 @@ pub struct StartRequest {
     /// DHU executable. Default: discovered from the environment and the Android SDK.
     #[serde(default)]
     pub dhu_path: Option<PathBuf>,
+    /// A DHU `.ini` file. The DHU runs with it; the native head unit takes the car's screen from it
+    /// (`[general]` resolution, marginwidth, marginheight and dpi) instead of `nativeResolution`.
     #[serde(default)]
     pub config: Option<PathBuf>,
     #[serde(default)]

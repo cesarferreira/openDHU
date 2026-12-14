@@ -39,5 +39,9 @@ purpose: a secret scanner will flag them, and that finding can be allow-listed.
    it does not model, which ends the session. AARE sends `BATTERY_STATUS_NOTIFICATION` (0x17) right after the
    channels open; Google's Android Auto never does. The handler now logs the message and continues.
 
+8. **Video margins** (`src/lib.rs`, `src/video.rs`). Upstream always declares zero margins. `VideoConfiguration`
+   now carries `margin_width` and `margin_height`, sent in the video channel's `VideoConfig`, so a head unit can
+   project to a screen smaller than the video (as Google's DHU does with `marginwidth`/`marginheight`).
+
 Known weakness: the crate panics (`todo!()`, `unimplemented!()`, `.expect()`) on messages it does not handle.
 That is why openDHU runs it in a separate child process and never inside the daemon.

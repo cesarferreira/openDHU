@@ -22,6 +22,7 @@ use opendhu_native::protocol::{
 };
 use std::sync::Arc;
 
+use crate::crop::{self, Crop};
 use crate::screenshot;
 
 /// How long to wait for the phone to confirm a focus change. Measured on a Pixel 6: about 0.5 s
@@ -85,14 +86,19 @@ pub struct Shared {
     sensors: SensorInformation,
     input: InputConfiguration,
     /// The screen this session declared: `SCREEN_WIDTH`/`SCREEN_HEIGHT` unless
-    /// `OPENDHU_NATIVE_RESOLUTION` picked a different one.
+    /// `OPENDHU_NATIVE_RESOLUTION` picked a different one, less any margins.
     screen: (u16, u16),
+    /// What is cut from the phone's video so the picture is `screen`: its margins.
+    crop: Crop,
 }
 
 impl Shared {
     pub fn new() -> Self {
         let (tx, rx) = tokio::sync::mpsc::channel(32);
-        let (resolution, screen) = resolution_from_env();
+        let display = display_from_env();
+        let crop = Crop::centred(display.margins.0.into(), display.margins.1.into());
+        // Touches and pictures share the screen's coordinates: the margins are not part of it.
+        let screen = crop.apply(display.video);
         Self {
             inner: Mutex::new(Inner {
                 certificate_source: None,
@@ -115,9 +121,11 @@ impl Shared {
             tx,
             rx: tokio::sync::Mutex::new(Some(rx)),
             video: VideoConfiguration {
-                resolution,
+                resolution: display.resolution,
                 fps: Wifi::video_fps::Enum::_30,
-                dpi: 111,
+                dpi: display.dpi,
+                margin_width: display.margins.0,
+                margin_height: display.margins.1,
             },
             sensors: SensorInformation {
                 sensors: HashSet::from([
@@ -141,6 +149,7 @@ impl Shared {
                 touchscreen: Some(screen),
             },
             screen,
+            crop,
         }
     }
 
@@ -507,6 +516,13 @@ impl Shared {
 
     /// Store a frame. Returns whether the caller should start `refresh_keyframe`.
     fn on_frame(&self, data: &[u8]) -> bool {
+        let cropped;
+        let data = if self.crop.is_empty() {
+            data
+        } else {
+            cropped = crop::crop_stream(data, self.crop);
+            &cropped
+        };
         let (picture_ready, refresh) = {
             let mut i = self.lock();
             Self::take_frame(&mut i, data);
@@ -718,6 +734,61 @@ impl std::ops::Deref for Hu {
 const CERT_ENV: &str = "OPENDHU_NATIVE_CERT";
 const KEY_ENV: &str = "OPENDHU_NATIVE_KEY";
 const RESOLUTION_ENV: &str = "OPENDHU_NATIVE_RESOLUTION";
+const MARGINS_ENV: &str = "OPENDHU_NATIVE_MARGINS";
+const DPI_ENV: &str = "OPENDHU_NATIVE_DPI";
+/// What the head unit declared before a car's dpi could be given.
+const DEFAULT_DPI: u16 = 111;
+
+/// The car screen this session projects to.
+struct Display {
+    resolution: Wifi::video_resolution::Enum,
+    /// The video size, in pixels.
+    video: (u16, u16),
+    /// Width and height of the video the phone leaves blank around the screen.
+    margins: (u16, u16),
+    dpi: u16,
+}
+
+/// The display from `OPENDHU_NATIVE_RESOLUTION`, `OPENDHU_NATIVE_MARGINS` (`WIDTHxHEIGHT`, as a DHU
+/// `.ini`'s `marginwidth` and `marginheight`) and `OPENDHU_NATIVE_DPI`. The daemon checks them
+/// before it starts the head unit; a bad value here is warned about and ignored.
+fn display_from_env() -> Display {
+    let (resolution, video) = resolution_from_env();
+    let margins = env_value(MARGINS_ENV)
+        .and_then(|value| {
+            let parsed = parse_margins(&value, video);
+            if parsed.is_none() {
+                log::warn!(
+                    "{MARGINS_ENV}={value:?} is not WIDTHxHEIGHT smaller than the {}x{} video; using no margins",
+                    video.0,
+                    video.1
+                );
+            }
+            parsed
+        })
+        .unwrap_or((0, 0));
+    let dpi = env_value(DPI_ENV)
+        .and_then(|value| {
+            let parsed = value.parse().ok().filter(|dpi| (1..=1000).contains(dpi));
+            if parsed.is_none() {
+                log::warn!("{DPI_ENV}={value:?} is not a dpi; using {DEFAULT_DPI}");
+            }
+            parsed
+        })
+        .unwrap_or(DEFAULT_DPI);
+    Display {
+        resolution,
+        video,
+        margins,
+        dpi,
+    }
+}
+
+fn parse_margins(value: &str, video: (u16, u16)) -> Option<(u16, u16)> {
+    let (w, h) = value.split_once('x')?;
+    let (w, h): (u16, u16) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    (w < video.0 && h < video.1).then_some((w, h))
+}
 
 /// The video resolution class and the screen size (pixels) that goes with it, matching the sizes
 /// Google's own DHU offers at each class.
@@ -1041,6 +1112,18 @@ impl AndroidAutoMainTrait for Hu {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn margins_must_leave_part_of_the_video() {
+        assert_eq!(super::parse_margins("878x0", (1920, 1080)), Some((878, 0)));
+        assert_eq!(
+            super::parse_margins(" 128 x 415 ", (1920, 1080)),
+            Some((128, 415))
+        );
+        assert_eq!(super::parse_margins("1920x0", (1920, 1080)), None);
+        assert_eq!(super::parse_margins("878", (1920, 1080)), None);
+        assert_eq!(super::parse_margins("-1x0", (1920, 1080)), None);
+    }
+
     use super::*;
 
     #[test]

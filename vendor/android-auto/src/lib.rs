@@ -923,6 +923,10 @@ pub struct VideoConfiguration {
     pub fps: Wifi::video_fps::Enum,
     /// The dots per inch of the display
     pub dpi: u16,
+    /// Pixels of the video width the phone leaves blank, for a screen narrower than the video
+    pub margin_width: u16,
+    /// Pixels of the video height the phone leaves blank, for a screen shorter than the video
+    pub margin_height: u16,
 }
 
 /// Provides basic configuration elements for setting up an android auto head unit

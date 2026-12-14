@@ -81,7 +81,7 @@ impl Video {
         let ffmpeg = opendhu_native::find_ffmpeg()
             .ok_or("ffmpeg not found; it decodes the live picture (macOS: brew install ffmpeg)")?;
         let mut child = Command::new(ffmpeg)
-            .args(["-v", "error", "-nostdin", "-flags", "low_delay"])
+            .args(["-v", "error", "-nostdin", "-flags", "low_delay+unaligned"])
             .args(["-probesize", "32", "-analyzeduration", "0"])
             .args(["-f", "h264", "-i", "pipe:0"])
             .args(["-f", "mjpeg", "-q:v", "5", "-"])

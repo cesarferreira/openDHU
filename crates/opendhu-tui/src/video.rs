@@ -109,7 +109,7 @@ fn run(
     let ffmpeg = opendhu_native::find_ffmpeg()
         .ok_or("ffmpeg not found; it decodes the live picture (macOS: brew install ffmpeg)")?;
     let mut child = Command::new(ffmpeg)
-        .args(["-v", "error", "-nostdin", "-flags", "low_delay"])
+        .args(["-v", "error", "-nostdin", "-flags", "low_delay+unaligned"])
         .args(["-threads", "1", "-filter_threads", "1"])
         .args([
             "-probesize",

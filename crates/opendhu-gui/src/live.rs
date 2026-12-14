@@ -173,7 +173,7 @@ fn stream(
         // Not `-fflags nobuffer`: with it ffmpeg stalls on a still screen and on a long burst (checked).
         // This is one interactive stream. Automatic frame/filter thread pools queue
         // full-sized frames and add worker overhead; keep the pipeline low latency.
-        .args(["-v", "error", "-nostdin", "-flags", "low_delay"])
+        .args(["-v", "error", "-nostdin", "-flags", "low_delay+unaligned"])
         .args(["-threads", "1", "-filter_threads", "1"])
         .args([
             "-probesize",

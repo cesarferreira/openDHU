@@ -134,6 +134,14 @@ phone, status, screenshots (800×480), refusal to screenshot while the phone is 
   to ask the phone for a bigger screen. Managed suites use the separate `test.resolution` setting
   (480p by default). The native head unit itself falls back to 480p for an unrecognised environment
   value with a warning in its log.
+- **A car's screen** comes from a DHU INI (`dhu.ini` in `opendhu.yaml` or `--config`): its video
+  `resolution`, `marginwidth`/`marginheight` and `dpi`. The head unit declares the margins to the
+  phone, which draws its UI centred inside them, and rewrites the frame-cropping fields of the
+  stream's SPS so every decoder shows only the screen. The session's screen size, screenshots and
+  touch coordinates are the cropped size (1042x1080 for a 1920x1080 video with `marginwidth = 878`).
+  The daemon passes them to the child as `OPENDHU_NATIVE_RESOLUTION`, `OPENDHU_NATIVE_MARGINS`
+  (`WIDTHxHEIGHT`) and `OPENDHU_NATIVE_DPI`. Decoders run ffmpeg with `-flags unaligned`; without
+  it ffmpeg rounds a left crop to its memory alignment and keeps part of the margin.
 - **Fragile by nature.** This is an unofficial implementation of an undocumented protocol. A phone-side Android
   Auto update can break it. Run the hardware test after updating the phone.
 - **Not certified.** It is a test tool, not a car head unit.

@@ -96,7 +96,7 @@ pub struct StatusReport {
     #[serde(default)]
     pub audio_bytes: AudioBytes,
     /// The screen this session declared to the phone. `SCREEN_WIDTH`/`SCREEN_HEIGHT` unless
-    /// `OPENDHU_NATIVE_RESOLUTION` picked a different one.
+    /// `OPENDHU_NATIVE_RESOLUTION` picked a different one, less `OPENDHU_NATIVE_MARGINS`.
     #[serde(default = "default_screen_width")]
     pub screen_width: u16,
     #[serde(default = "default_screen_height")]

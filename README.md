@@ -83,9 +83,10 @@ Touch, live view, audio and phone-confirmed video focus need the native backend.
 Google's DHU (install `extras;google;auto` with the Android SDK). `aa session start --reverse PORT` restores an ADB
 tunnel after a USB reconnect. `aa --help` lists everything.
 
-For a project-specific native display, set `session.resolution` in `opendhu.yaml`; keep
-`test.resolution` separate so managed E2E suites run at a repeatable size. Set `dhu.ini` to a
-vehicle's INI path and use `aa session start --dhu` to run Google's DHU profile explicitly.
+For a project-specific native display, set `session.resolution` in `opendhu.yaml`, or set `dhu.ini`
+to a vehicle's DHU INI to project that car's exact screen (size, margins and dpi) in `aa tui`,
+`aa web` and `aa gui`. Keep `test.resolution` separate so managed E2E suites run at a repeatable
+size. `aa session start --dhu` runs Google's DHU with the same INI.
 See [Configuration](docs/configuration.md).
 
 ### From your own code

@@ -4,6 +4,7 @@
 //! closes. Stdout carries protocol lines only. Set `OPENDHU_NATIVE_LOG=1` for the protocol crate's
 //! log on stderr.
 
+mod crop;
 mod headunit;
 mod screenshot;
 

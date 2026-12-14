@@ -263,10 +263,11 @@ struct StartArgs {
     /// Connect native backend to an existing loopback ADB forward (IP:port)
     #[arg(long)]
     native_tcp: Option<String>,
-    /// Native projected resolution: 480p (800x480), 720p or 1080p
-    #[arg(long, value_parser = ["480p", "720p", "1080p"])]
+    /// Native projected resolution: 480p (800x480), 720p or 1080p [env: OPENDHU_NATIVE_RESOLUTION]
+    #[arg(long, value_parser = ["480p", "720p", "1080p"], conflicts_with = "config")]
     resolution: Option<String>,
-    /// DHU .ini configuration file
+    /// DHU .ini configuration file. The native backend takes the car's screen from it: resolution,
+    /// margins and dpi
     #[arg(long)]
     config: Option<PathBuf>,
     /// Run the DHU without its window
@@ -491,17 +492,24 @@ fn session_request(start: StartArgs) -> Result<StartRequest> {
         cfg.backend,
     )
     .unwrap_or(BackendArg::Native);
-    // `dhu.*` settings in the config file are for the DHU only: they never reach another backend.
-    // A flag given on the command line still does, and the daemon then refuses it.
+    // `dhu.*` settings in the config file are for the DHU only: they never reach another backend,
+    // except `dhu.ini`, which gives the native head unit the car's screen. A flag given on the
+    // command line still does, and the daemon then refuses it.
     let from_file = backend == BackendArg::Dhu;
+    let mut ini = config.map(|p| output_path::absolute(&p, &cwd));
     let native_resolution = if backend == BackendArg::Native {
-        config::first(
+        let explicit = config::first(
             resolution,
             std::env::var("OPENDHU_NATIVE_RESOLUTION")
                 .ok()
-                .filter(|value| !value.is_empty())
-                .or(cfg.session_resolution.clone()),
-        )
+                .filter(|value| !value.is_empty()),
+        );
+        let screen = native_screen(explicit, ini, &cfg);
+        if let Some(warning) = &screen.warning {
+            eprintln!("warning: {warning}");
+        }
+        ini = screen.ini;
+        screen.resolution
     } else {
         if resolution.is_some() {
             return Err(Error::InvalidArgs(
@@ -520,10 +528,7 @@ fn session_request(start: StartArgs) -> Result<StartRequest> {
             cfg.dhu_path.clone().filter(|_| from_file),
             dhu_env_set || !from_file,
         ),
-        config: config::first(
-            config.map(|p| output_path::absolute(&p, &cwd)),
-            cfg.dhu_ini.clone().filter(|_| from_file),
-        ),
+        config: config::first(ini, cfg.dhu_ini.clone().filter(|_| from_file)),
         headless: headless || (from_file && cfg.headless),
         reverse: if reverse.is_empty() {
             cfg.reverse.clone()
@@ -531,6 +536,49 @@ fn session_request(start: StartArgs) -> Result<StartRequest> {
             reverse
         },
     })
+}
+
+/// Where a native session's screen comes from.
+#[derive(Debug, PartialEq)]
+struct NativeScreen {
+    resolution: Option<String>,
+    ini: Option<PathBuf>,
+    warning: Option<String>,
+}
+
+/// A resolution asked for explicitly (`--resolution` or `OPENDHU_NATIVE_RESOLUTION`) or an `.ini`
+/// given with `--config` wins. Otherwise the config file's `dhu.ini` wins over its
+/// `session.resolution`, since it describes the car; that `session.resolution` is then ignored
+/// with a warning.
+fn native_screen(
+    explicit: Option<String>,
+    flag_ini: Option<PathBuf>,
+    cfg: &config::Config,
+) -> NativeScreen {
+    if explicit.is_some() || flag_ini.is_some() {
+        return NativeScreen {
+            resolution: explicit,
+            ini: flag_ini,
+            warning: None,
+        };
+    }
+    match (&cfg.dhu_ini, &cfg.session_resolution) {
+        (Some(ini), ignored) => NativeScreen {
+            resolution: None,
+            ini: Some(ini.clone()),
+            warning: ignored.as_ref().map(|r| {
+                format!(
+                    "dhu.ini ({}) sets the screen; session.resolution ({r}) is ignored",
+                    ini.display()
+                )
+            }),
+        },
+        (None, resolution) => NativeScreen {
+            resolution: resolution.clone(),
+            ini: None,
+            warning: None,
+        },
+    }
 }
 
 /// Start a session through the daemon, starting the daemon first if none answers.
@@ -1136,4 +1184,58 @@ fn print_session(s: &SessionStatus, json: bool) {
         "Session:      {} (daemon pid {}, dhu pid {})",
         s.session_id, d.daemon_pid, d.dhu_pid
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(ini: Option<&str>, resolution: Option<&str>) -> config::Config {
+        config::Config {
+            dhu_ini: ini.map(PathBuf::from),
+            session_resolution: resolution.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_config_files_ini_sets_a_native_screen_over_its_resolution_and_says_so() {
+        let screen = native_screen(None, None, &cfg(Some("/p/mach_e.ini"), Some("480p")));
+        assert_eq!(screen.ini, Some(PathBuf::from("/p/mach_e.ini")));
+        assert_eq!(screen.resolution, None);
+        assert!(
+            screen
+                .warning
+                .unwrap()
+                .contains("session.resolution (480p) is ignored")
+        );
+
+        let quiet = native_screen(None, None, &cfg(Some("/p/mach_e.ini"), None));
+        assert_eq!(quiet.warning, None);
+    }
+
+    #[test]
+    fn an_explicit_resolution_or_ini_wins_over_the_config_file() {
+        let file = cfg(Some("/p/mach_e.ini"), Some("480p"));
+        assert_eq!(
+            native_screen(Some("720p".into()), None, &file),
+            NativeScreen {
+                resolution: Some("720p".into()),
+                ini: None,
+                warning: None,
+            }
+        );
+        assert_eq!(
+            native_screen(None, Some("/p/arya.ini".into()), &file),
+            NativeScreen {
+                resolution: None,
+                ini: Some("/p/arya.ini".into()),
+                warning: None,
+            }
+        );
+        assert_eq!(
+            native_screen(None, None, &cfg(None, Some("1080p"))).resolution,
+            Some("1080p".into())
+        );
+    }
 }
