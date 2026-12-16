@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.1]
+
+### 🐛 Bug Fixes
+
+- *(daemon)* Start the idle timer only after publishing the daemon address
 ## [0.9.0]
 
 ### ⚡ Performance
