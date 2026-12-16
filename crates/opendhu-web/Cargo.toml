@@ -17,6 +17,7 @@ opendhu-daemon = { path = "../opendhu-daemon" }
 opendhu-native = { path = "../opendhu-native" }
 axum.workspace = true
 clap.workspace = true
+memchr = "2"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

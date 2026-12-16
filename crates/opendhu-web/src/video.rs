@@ -143,6 +143,8 @@ pub struct Splitter {
 
 impl Splitter {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        // The previous read had no end marker, but its last byte could be the FF.
+        let mut resume = self.buf.len().saturating_sub(1);
         self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
         loop {
@@ -152,23 +154,20 @@ impl Splitter {
                 self.buf.drain(..self.buf.len() - keep);
                 break;
             };
-            let Some(end) = find(&self.buf, &[0xFF, 0xD9], start + 2) else {
+            let Some(end) = find(&self.buf, &[0xFF, 0xD9], resume.max(start + 2)) else {
                 self.buf.drain(..start);
                 break;
             };
             out.push(self.buf[start..end + 2].to_vec());
             self.buf.drain(..end + 2);
+            resume = 0;
         }
         out
     }
 }
 
 fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|i| i + from)
+    memchr::memmem::find(haystack.get(from..)?, needle).map(|i| i + from)
 }
 
 #[cfg(test)]
@@ -195,6 +194,15 @@ mod tests {
         assert!(s.feed(&[0xD8, 1, 0xFF, 0x00, 2, 0xFF]).is_empty());
         assert_eq!(s.feed(&[0xD9, 0xFF]), vec![A.to_vec()]);
         assert_eq!(s.feed(&B[1..]), vec![B.to_vec()]);
+    }
+
+    #[test]
+    fn finishing_a_partial_picture_resets_the_search_for_the_next_one() {
+        let mut s = Splitter::default();
+        let (prefix, tail) = A.split_at(A.len() - 1);
+        assert!(s.feed(prefix).is_empty());
+        let rest = [tail, B].concat();
+        assert_eq!(s.feed(&rest), vec![A.to_vec(), B.to_vec()]);
     }
 
     #[test]

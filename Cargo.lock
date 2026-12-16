@@ -2268,6 +2268,7 @@ version = "0.8.0"
 dependencies = [
  "axum",
  "clap",
+ "memchr",
  "opendhu-core",
  "opendhu-daemon",
  "opendhu-native",
