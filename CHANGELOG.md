@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.0]
+
+### ⚡ Performance
+
+- *(web)* Resume MJPEG marker searches across pipe reads
+- *(web)* Decode H.264 in the browser and share MJPEG fallback frames
+- *(tui)* Encode changed screen regions in the background and use local shared memory
 ## [0.8.0]
 
 ### 💼 Other
