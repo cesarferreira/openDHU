@@ -361,7 +361,6 @@ async fn serve(opts: ServeOptions, listener: TcpListener, port: u16, token: Stri
         exit_when_idle: opts.exit_when_idle,
     };
     let daemon = Daemon::new(info.clone(), opts.idle_grace.unwrap_or(IDLE_GRACE));
-    daemon.spawn_monitor();
     let guard = Arc::new(Guard {
         token: token.clone(),
         hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
@@ -394,6 +393,9 @@ async fn serve(opts: ServeOptions, listener: TcpListener, port: u16, token: Stri
         }
     });
 
+    // Clients cannot discover the daemon until daemon.json is synced and published.
+    // A slow filesystem must not consume the idle grace period during startup.
+    daemon.spawn_monitor();
     let d = daemon.clone();
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(async move { d.wait_shutdown().await })
