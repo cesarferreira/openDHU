@@ -2,6 +2,7 @@
 //! protocol; mouse and keys go to the daemon like the desktop window's. It needs a terminal that
 //! speaks that protocol (kitty, Ghostty, WezTerm).
 
+mod encoder;
 mod kitty;
 mod layout;
 mod session;
@@ -46,6 +47,7 @@ const HINTS: &[(&str, &str)] = &[
 pub enum Msg {
     Input(Event),
     Frame,
+    Encoded(io::Result<Vec<u8>>),
     Status(Option<Status>),
     Note(String),
     /// One line of the test run's progress, and the end of the run.
@@ -81,20 +83,30 @@ fn run() -> io::Result<()> {
     spawn_input(tx.clone());
     spawn_status(tx.clone());
     let log = spawn_log(tx.clone());
-    let mut app = App::new(tx, &terminal, log);
+    let (jobs, work) = mpsc::channel();
+    let link = Link::detect();
+    let mut canvas = kitty::Canvas::default();
     let mut out = io::stdout();
-    loop {
-        match rx.recv_timeout(Duration::from_millis(30)) {
-            Ok(msg) => {
-                if app.handle(msg) {
-                    return Ok(());
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
-        }
-        app.render(&mut out)?;
+    if !link.remote {
+        canvas.probe(&mut out)?;
     }
+    thread::scope(|scope| {
+        let results = tx.clone();
+        scope.spawn(move || encoder::run(canvas, work, results));
+        let mut app = App::new(tx, &terminal, log, jobs, link);
+        loop {
+            match rx.recv_timeout(app.wait()) {
+                Ok(msg) => {
+                    if app.handle(msg) {
+                        return Ok(());
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            app.render(&mut out)?;
+        }
+    })
 }
 
 fn spawn_input(tx: Sender<Msg>) {
@@ -150,6 +162,7 @@ fn spawn_log(tx: Sender<Msg>) -> Option<Log> {
 
 /// How much picture the connection to the terminal can carry.
 struct Link {
+    remote: bool,
     /// Widest frame sent, in pixels.
     max_width: u32,
     /// Shortest time between two pictures.
@@ -170,11 +183,13 @@ impl Link {
         };
         if remote {
             Self {
+                remote,
                 max_width: 640,
                 frame_gap: Duration::from_millis(100),
             }
         } else {
             Self {
+                remote,
                 max_width: 960,
                 frame_gap: Duration::from_millis(33),
             }
@@ -280,9 +295,12 @@ struct App<'a> {
     /// What is on screen now, so a change redraws and an unchanged tick draws nothing.
     drawn: Option<(term::Size, Layout, Chrome)>,
     log: Option<Log>,
-    canvas: kitty::Canvas,
+    jobs: Sender<encoder::Job>,
+    encoding: bool,
+    ready: Option<io::Result<Vec<u8>>>,
+    reset: bool,
     link: Link,
-    frame: Option<video::Frame>,
+    frame: Option<Arc<video::Frame>>,
     frame_dirty: bool,
     last_draw: Option<Instant>,
     frames: u64,
@@ -290,7 +308,13 @@ struct App<'a> {
 }
 
 impl<'a> App<'a> {
-    fn new(tx: Sender<Msg>, terminal: &'a Terminal, log: Option<Log>) -> Self {
+    fn new(
+        tx: Sender<Msg>,
+        terminal: &'a Terminal,
+        log: Option<Log>,
+        jobs: Sender<encoder::Job>,
+        link: Link,
+    ) -> Self {
         Self {
             video: video::Video::new(tx.clone()),
             tx,
@@ -302,8 +326,11 @@ impl<'a> App<'a> {
             scrolling: Arc::default(),
             drawn: None,
             log,
-            canvas: kitty::Canvas::default(),
-            link: Link::detect(),
+            jobs,
+            encoding: false,
+            ready: None,
+            reset: true,
+            link,
             frame: None,
             frame_dirty: false,
             last_draw: None,
@@ -361,21 +388,19 @@ impl<'a> App<'a> {
             Msg::Frame => {
                 if let Some(frame) = self.video.take() {
                     self.frames += 1;
-                    // A still screen decodes to identical frames; sending one again is wasted bytes.
-                    let same = self
-                        .frame
-                        .as_ref()
-                        .is_some_and(|f| f.size == frame.size && f.rgb == frame.rgb);
-                    if !same {
-                        self.frame = Some(frame);
-                        self.frame_dirty = true;
-                    }
+                    self.frame = Some(Arc::new(frame));
+                    self.frame_dirty = true;
                 }
+            }
+            Msg::Encoded(result) => {
+                self.encoding = false;
+                self.ready = Some(result);
             }
             Msg::Status(status) => self.status = status,
             Msg::Runtime => {
                 // The old session's picture and status are someone else's now.
                 self.frame = None;
+                self.drawn = None;
                 self.frames = 0;
                 self.status = None;
                 self.started = Instant::now();
@@ -551,6 +576,18 @@ impl<'a> App<'a> {
         });
     }
 
+    // Wake at the actual frame deadline, not the next 30ms poll. When idle,
+    // polling is only needed for resizes, decoder retries and expiring notes.
+    fn wait(&self) -> Duration {
+        if self.frame_dirty && !self.encoding {
+            self.last_draw.map_or(Duration::ZERO, |t| {
+                self.link.frame_gap.saturating_sub(t.elapsed())
+            })
+        } else {
+            Duration::from_millis(150)
+        }
+    }
+
     fn render(&mut self, out: &mut impl Write) -> io::Result<()> {
         if self
             .note
@@ -566,8 +603,10 @@ impl<'a> App<'a> {
         let chrome = self.chrome(size);
         let changed = self.drawn.as_ref().map(|(s, l, _)| (*s, *l)) != Some((size, layout));
         if changed {
-            out.write_all(b"\x1b[2J")?;
-            self.canvas.clear(out)?;
+            out.write_all(b"\x1b[2J\x1b_Ga=d,d=A,q=2\x1b\\")?;
+            self.reset = true;
+            self.last_draw = None;
+            self.frame_dirty = self.frame.is_some();
         }
         if changed || self.drawn.as_ref().is_none_or(|(_, _, c)| *c != chrome) {
             let rows = size.rows.max(1);
@@ -584,20 +623,31 @@ impl<'a> App<'a> {
             }
             out.flush()?;
         }
-        // At most ~30 pictures a second: more only queues bytes the terminal must parse.
-        let due = self
-            .last_draw
-            .is_none_or(|t| t.elapsed() >= self.link.frame_gap);
-        if (changed || (self.frame_dirty && due))
-            && let Some(frame) = self
+        if let Some(result) = self.ready.take() {
+            let bytes = result?;
+            if !self.reset && !bytes.is_empty() {
+                out.write_all(&bytes)?;
+                out.flush()?;
+            }
+        }
+        if self.wait().is_zero() {
+            self.frame_dirty = false;
+            if let Some(frame) = self
                 .frame
                 .as_ref()
                 .filter(|f| f.size == layout.decode_size(self.link.max_width))
-        {
-            self.canvas
-                .draw(out, &frame.rgb, frame.size, layout.placement())?;
-            self.last_draw = Some(Instant::now());
-            self.frame_dirty = false;
+            {
+                self.jobs
+                    .send(encoder::Job {
+                        frame: Arc::clone(frame),
+                        at: layout.placement(),
+                        reset: self.reset,
+                    })
+                    .map_err(|_| io::Error::other("picture encoder stopped"))?;
+                self.reset = false;
+                self.encoding = true;
+                self.last_draw = Some(Instant::now());
+            }
         }
         self.drawn = Some((size, layout, chrome));
         Ok(())

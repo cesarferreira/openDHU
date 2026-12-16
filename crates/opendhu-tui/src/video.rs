@@ -57,6 +57,8 @@ impl Video {
                 return;
             }
             s.stop.store(true, Ordering::SeqCst);
+            // An old decoder may still finish a read. Never publish it into the new stream.
+            self.slot = Arc::default();
         }
         self.last_try = Some(Instant::now());
         let stream = Stream {
@@ -148,8 +150,11 @@ fn run(
                         size: (width, height),
                         rgb: buf,
                     });
+                // The outstanding notification already covers a replaced frame.
+                if old.is_none() {
+                    let _ = tx.send(Msg::Frame);
+                }
                 buf = old.map_or_else(|| vec![0u8; frame_bytes], |f| f.rgb);
-                let _ = tx.send(Msg::Frame);
             }
         })
     };

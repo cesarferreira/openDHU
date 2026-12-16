@@ -2255,11 +2255,13 @@ dependencies = [
 name = "opendhu-tui"
 version = "0.8.0"
 dependencies = [
+ "base64",
  "flate2",
  "libc",
  "opendhu-core",
  "opendhu-daemon",
  "opendhu-native",
+ "tempfile",
 ]
 
 [[package]]

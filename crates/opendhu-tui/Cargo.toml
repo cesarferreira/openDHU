@@ -16,4 +16,8 @@ opendhu-core = { path = "../opendhu-core" }
 opendhu-daemon = { path = "../opendhu-daemon" }
 opendhu-native = { path = "../opendhu-native" }
 libc = "0.2"
+base64 = "0.23"
 flate2 = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tempfile = "3"

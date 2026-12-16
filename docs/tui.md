@@ -45,9 +45,16 @@ of the clicked cell otherwise (the header says `pixel mouse` or `cell mouse`).
 ## Over SSH
 
 Every picture crosses the network, so when `SSH_CONNECTION` or `SSH_TTY` is set the viewer sends frames at
-most 640 pixels wide and 10 times a second. Locally it uses 960 pixels and about 30 a second. Frames are
-always zlib-compressed, and a frame identical to the one on screen is not sent again. Set
+most 640 pixels wide and 10 times a second. Locally it uses 960 pixels and about 30 a second. Set
 `OPENDHU_TUI_REMOTE=1` or `0` to force the choice, for example inside a multiplexer that hides SSH.
+
+The viewer skips identical pictures and sends only the changed horizontal bands for small updates.
+For larger changes it sends a full picture. Encoding runs in the background; when it falls behind,
+the next update uses the newest frame rather than replaying a queue.
+
+On Linux the viewer checks whether the local terminal can read Kitty shared memory. If so, it sends
+pixels through `/dev/shm` instead of encoding them as terminal text. Other terminals and remote links
+use inline zlib-compressed graphics. `OPENDHU_TUI_REMOTE=1` also disables the shared-memory probe.
 
 ## Troubleshooting
 
