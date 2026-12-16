@@ -1,4 +1,4 @@
-//! The live picture for browsers: the daemon's H.264 turned into JPEGs by `ffmpeg`, which an `<img>`
+//! The fallback picture for browsers without H.264 decoding: the daemon's H.264 turned into JPEGs by `ffmpeg`, which an `<img>`
 //! shows as an MJPEG stream. One decoder serves every open page, and it runs only while a page is
 //! watching. Only the newest frame is kept, so a slow page skips frames instead of falling behind.
 
@@ -15,10 +15,19 @@ const RETRY: Duration = Duration::from_secs(1);
 /// How often an idle decoder checks whether a page has started watching.
 const IDLE: Duration = Duration::from_millis(200);
 
-pub type Jpeg = Arc<Vec<u8>>;
+pub const BOUNDARY: &str = "opendhu-frame";
+
+// Assemble once per picture. Every viewer clones just the Bytes handle.
+fn multipart(jpeg: &[u8]) -> axum::body::Bytes {
+    let header = format!(
+        "--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+        jpeg.len()
+    );
+    [header.as_bytes(), jpeg, b"\r\n"].concat().into()
+}
 
 pub struct Video {
-    frames: watch::Sender<Option<Jpeg>>,
+    frames: watch::Sender<Option<axum::body::Bytes>>,
     problem: std::sync::Mutex<Option<String>>,
 }
 
@@ -33,7 +42,7 @@ impl Video {
         video
     }
 
-    pub fn subscribe(&self) -> watch::Receiver<Option<Jpeg>> {
+    pub fn subscribe(&self) -> watch::Receiver<Option<axum::body::Bytes>> {
         self.frames.subscribe()
     }
 
@@ -103,7 +112,7 @@ impl Video {
                     }
                     for jpeg in split.feed(&buf[..n]) {
                         self.set_problem(None);
-                        self.frames.send_replace(Some(Arc::new(jpeg)));
+                        self.frames.send_replace(Some(multipart(&jpeg)));
                     }
                 }
             });
@@ -176,6 +185,11 @@ mod tests {
 
     const A: &[u8] = &[0xFF, 0xD8, 1, 0xFF, 0x00, 2, 0xFF, 0xD9];
     const B: &[u8] = &[0xFF, 0xD8, 3, 0xFF, 0xD9];
+
+    #[test]
+    fn multipart_preserves_the_wire_format() {
+        assert_eq!(multipart(B).as_ref(), b"--opendhu-frame\r\nContent-Type: image/jpeg\r\nContent-Length: 5\r\n\r\n\xff\xd8\x03\xff\xd9\r\n");
+    }
 
     #[test]
     fn whole_pictures_come_out_one_by_one() {

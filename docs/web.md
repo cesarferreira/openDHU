@@ -14,8 +14,9 @@ aa test sample --web         # with the test progress beside the picture; see te
 ```
 
 `aa web` finds `opendhu-web` next to the CLI or on `PATH` (`make install-web`). Port 8766 is tried first, then
-any free port; the address is printed either way. The video is decoded with `ffmpeg` into an MJPEG stream,
-once for all open tabs, and only while a tab is watching.
+any free port; the address is printed either way. Each compatible tab uses WebCodecs to decode the phone's H.264 directly.
+If that fails or no frame arrives within five seconds, the tab switches to MJPEG. One `ffmpeg` process
+serves all fallback tabs and runs only while at least one needs it.
 
 If a session is running, `aa web` shows it and leaves it running when you stop the server. If none is running,
 it starts one first, with the same options and `opendhu.yaml` settings as `aa session start`, and stops that

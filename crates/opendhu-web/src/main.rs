@@ -2,6 +2,7 @@
 //! touch, car keys and, under `aa test --web`, the run's progress. Like the desktop window and the
 //! terminal viewer it is a client of the daemon's HTTP API; the browser never sees the daemon's token.
 
+mod h264;
 mod log;
 mod session;
 mod video;
@@ -116,6 +117,7 @@ fn router(app: App) -> Router {
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/video.mjpg", get(mjpeg))
+        .route("/video.h264", get(h264::stream))
         .route("/api/status", get(status))
         .route("/api/log", get(log_events))
         .route("/api/screenshot", get(screenshot))
@@ -216,6 +218,7 @@ struct StatusBody {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionBody {
+    id: String,
     summary: String,
     width: u32,
     height: u32,
@@ -230,7 +233,8 @@ struct RunBody {
 
 async fn status(State(app): State<App>) -> Json<StatusBody> {
     let session = call(|c| c.status()).await.ok().and_then(|s| {
-        let head = s.session?.details?.head_unit;
+        let session = s.session?;
+        let head = session.details?.head_unit;
         let (width, height) = match (head.screen_width, head.screen_height) {
             (Some(w), Some(h)) => (w.into(), h.into()),
             _ => (
@@ -239,6 +243,7 @@ async fn status(State(app): State<App>) -> Json<StatusBody> {
             ),
         };
         Some(SessionBody {
+            id: session.session_id,
             summary: format!(
                 "{} {:?} {width}x{height} focus {:?}",
                 head.backend, head.state, head.video_focus.observed
@@ -263,20 +268,12 @@ async fn status(State(app): State<App>) -> Json<StatusBody> {
 /// screen sends nothing new, so the newest frame is sent again every few seconds to keep the
 /// connection from looking dead to proxies.
 async fn mjpeg(State(app): State<App>) -> Response {
-    const BOUNDARY: &str = "opendhu-frame";
     let mut frames = app.video.subscribe();
-    let (tx, out) = tokio::sync::mpsc::channel::<Result<Vec<u8>, Infallible>>(2);
+    let (tx, out) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, Infallible>>(2);
     tokio::spawn(async move {
         loop {
-            let jpeg = frames.borrow_and_update().clone();
-            if let Some(jpeg) = jpeg {
-                let mut part = format!(
-                    "--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
-                    jpeg.len()
-                )
-                .into_bytes();
-                part.extend_from_slice(&jpeg);
-                part.extend_from_slice(b"\r\n");
+            let part = frames.borrow_and_update().clone();
+            if let Some(part) = part {
                 if tx.send(Ok(part)).await.is_err() {
                     return;
                 }
@@ -293,7 +290,7 @@ async fn mjpeg(State(app): State<App>) -> Response {
     Response::builder()
         .header(
             header::CONTENT_TYPE,
-            format!("multipart/x-mixed-replace; boundary={BOUNDARY}"),
+            format!("multipart/x-mixed-replace; boundary={}", video::BOUNDARY),
         )
         .header(header::CACHE_CONTROL, "no-store")
         .body(axum::body::Body::from_stream(
@@ -518,6 +515,7 @@ mod tests {
     fn page_talks_only_to_routes_that_exist() {
         for route in [
             "/video.mjpg",
+            "/video.h264",
             "/api/status",
             "/api/log",
             "/api/screenshot",

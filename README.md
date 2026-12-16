@@ -28,7 +28,7 @@ local HTTP API. Anything you can do by hand, a script or a coding agent can do t
 
 ## Install
 
-You need `adb` to connect a device. Install `ffmpeg` for native live viewing, screenshots, and recording.
+You need `adb` to connect a device. Install `ffmpeg` for desktop and terminal live viewing, browser fallback, screenshots, and recording.
 Tests that read the screen also need `tesseract` with English data.
 
 Each release has prebuilt binaries for macOS (Apple Silicon) and Linux (x86_64, arm64; glibc 2.35 or newer,
@@ -76,7 +76,7 @@ aa session stop
 ```
 
 `aa tui` and `aa web` stop a session they started when you quit them, and leave one you started yourself
-running. They warn at startup if FFmpeg is missing for native live video. `aa session start` and Google's
+running. They warn at startup if FFmpeg is missing for terminal video or browser fallback. `aa session start` and Google's
 DHU window can run without FFmpeg.
 
 Touch, live view, audio and phone-confirmed video focus need the native backend. Use `aa session start --dhu` for
@@ -231,8 +231,11 @@ aa test sample --web  # head unit and test progress together, in a browser tab
 ```
 
 Opens `http://127.0.0.1:8766/` with the live picture next to the test log, and you can click the picture to
-touch the phone. Progress still prints in the terminal as usual. Needs `opendhu-web` (`make install`) and
-ffmpeg. It replaces the head-unit window.
+touch the phone. Progress still prints in the terminal as usual. Needs `opendhu-web` (`make install`). It replaces the head-unit window.
+
+`aa web` and `aa test --web` decode H.264 directly in browsers with compatible WebCodecs support.
+If decoding is unavailable or fails, the viewer switches to MJPEG automatically. Install `ffmpeg`
+for that fallback; all fallback tabs share one decoder.
 
 #### Without the animated progress
 

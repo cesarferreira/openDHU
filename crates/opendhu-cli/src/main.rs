@@ -414,7 +414,7 @@ fn view(binary: &str, target: &str, args: &[String], start: StartArgs) -> Result
 fn warn_missing_viewer_ffmpeg() {
     if opendhu_native::find_ffmpeg().is_none() {
         eprintln!(
-            "warning: ffmpeg not found; install it to show live video (macOS: brew install ffmpeg)"
+            "warning: ffmpeg not found; install it for terminal video and browser fallback (macOS: brew install ffmpeg)"
         );
     }
 }
