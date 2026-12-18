@@ -88,6 +88,12 @@ impl HeadUnitBackend for AnyBackend {
             Self::Native(b) => b.tap(x, y),
         }
     }
+    fn touch(&mut self, sample: opendhu_core::Touch) -> Result<InputResult> {
+        match self {
+            Self::Dhu(b) => b.touch(sample),
+            Self::Native(b) => b.touch(sample),
+        }
+    }
     fn swipe(&mut self, from: (u32, u32), to: (u32, u32), d: Duration) -> Result<InputResult> {
         match self {
             Self::Dhu(b) => b.swipe(from, to, d),

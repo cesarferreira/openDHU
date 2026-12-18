@@ -165,6 +165,10 @@ impl Client {
         self.post_json("/v1/input/key", &KeyRequest { key, long_press }, false)
     }
 
+    pub fn touch(&self, sample: opendhu_core::Touch) -> Result<InputResponse> {
+        self.post_json("/v1/input/touch", &sample, false)
+    }
+
     pub fn swipe(
         &self,
         from: (u32, u32),

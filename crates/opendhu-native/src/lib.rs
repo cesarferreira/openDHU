@@ -550,6 +550,13 @@ impl HeadUnitBackend for NativeBackend {
         }
     }
 
+    fn touch(&mut self, sample: opendhu_core::Touch) -> Result<InputResult> {
+        match self.send(Cmd::Touch(sample), TOUCH_TIMEOUT)? {
+            Reply::Input(r) => Ok(r),
+            _ => Err(unexpected("touch")),
+        }
+    }
+
     fn swipe(
         &mut self,
         from: (u32, u32),

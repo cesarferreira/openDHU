@@ -68,6 +68,13 @@ async fn main() {
     let hu = Arc::new(headunit::Shared::new());
 
     // stdin is the lifetime: closing it (or a `quit`) ends the process, whatever the phone is doing.
+    let watchdog = Arc::clone(&hu);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            watchdog.release_idle_touch().await;
+        }
+    });
     let handler = Arc::clone(&hu);
     tokio::spawn(async move {
         let mut lines = BufReader::new(tokio::io::stdin()).lines();

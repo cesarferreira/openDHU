@@ -77,7 +77,13 @@ struct Inner {
     burst_pending: bool,
 }
 
+struct Pointer {
+    at: (u32, u32),
+    updated: Instant,
+}
+
 pub struct Shared {
+    pointer: tokio::sync::Mutex<Option<Pointer>>,
     inner: Mutex<Inner>,
     ready: AtomicBool,
     tx: tokio::sync::mpsc::Sender<SendableAndroidAutoMessage>,
@@ -100,6 +106,7 @@ impl Shared {
         // Touches and pictures share the screen's coordinates: the margins are not part of it.
         let screen = crop.apply(display.video);
         Self {
+            pointer: tokio::sync::Mutex::new(None),
             inner: Mutex::new(Inner {
                 certificate_source: None,
                 requested: FocusState::Unknown,
@@ -180,6 +187,7 @@ impl Shared {
             }
             Command::Focus { enabled } => self.focus(enabled).await,
             Command::Screenshot { path } => self.screenshot(&path).await,
+            Command::Touch(sample) => self.live_touch(sample).await,
             Command::Tap { x, y } => self.touch((x, y), (x, y), 0).await,
             Command::Swipe {
                 x1,
@@ -335,10 +343,61 @@ impl Shared {
         }))
     }
 
+    // The same lock serializes the watchdog, live samples and scripted gestures on pointer 0.
+    pub async fn release_idle_touch(&self) {
+        let mut pointer = self.pointer.lock().await;
+        if let Some(p) = pointer
+            .as_ref()
+            .filter(|p| p.updated.elapsed() >= Duration::from_secs(5))
+        {
+            let _ = self
+                .send_touch(Wifi::touch_action::Enum::POINTER_UP, p.at)
+                .await;
+            *pointer = None;
+        }
+    }
+
+    async fn live_touch(&self, sample: opendhu_core::Touch) -> Outcome {
+        use Wifi::touch_action::Enum::{DRAG, POINTER_DOWN, POINTER_UP};
+        use opendhu_core::TouchPhase::{Down, Move, Up};
+        let mut pointer = self.pointer.lock().await;
+        let at = (sample.x, sample.y);
+        if sample.x >= self.screen.0.into() || sample.y >= self.screen.1.into() {
+            return fail(ErrorKind::InvalidArgs, "touch outside the screen");
+        }
+        let action = match (sample.phase, pointer.is_some()) {
+            (Down, false) => POINTER_DOWN,
+            (Move, true) => DRAG,
+            (Up, true) => POINTER_UP,
+            _ => return fail(ErrorKind::InvalidArgs, "expected down, moves, then up"),
+        };
+        if sample.phase != Up && self.lock().observed != FocusState::On {
+            return fail(
+                ErrorKind::Other,
+                "The phone is not projecting - nothing to touch.",
+            );
+        }
+        if let Err(e) = self.send_touch(action, at).await {
+            return Outcome::Err(e);
+        }
+        *pointer = (sample.phase != Up).then(|| Pointer {
+            at,
+            updated: Instant::now(),
+        });
+        Outcome::Ok(Reply::Input(InputResult {
+            status: OpStatus::Accepted,
+            evidence: vec![format!("sent touch {:?} at {at:?}", sample.phase)],
+        }))
+    }
+
     /// A tap is a swipe of zero length and duration. Touch gets no acknowledgement from the phone,
     /// so the best status is `Accepted`: it was sent. The frames that follow are context, not proof.
     async fn touch(&self, from: (u32, u32), to: (u32, u32), duration_ms: u64) -> Outcome {
         let (width, height) = self.screen;
+        let pointer = self.pointer.lock().await;
+        if pointer.is_some() {
+            return fail(ErrorKind::Other, "a live touch is in progress");
+        }
         for (x, y) in [from, to] {
             if x >= u32::from(width) || y >= u32::from(height) {
                 return fail(
@@ -1433,6 +1492,40 @@ mod tests {
         }
         let dial = hu.input.keycodes.iter().filter(|c| **c == 65536).count();
         assert_eq!(dial, 1, "the dial's code is declared once");
+    }
+
+    #[tokio::test]
+    async fn live_touch_sends_each_sample_immediately_and_releases_an_abandoned_drag() {
+        use opendhu_core::TouchPhase::{Down, Move, Up};
+        let hu = Shared::new();
+        let mut rx = hu.rx.lock().await.take().unwrap();
+        let sample = |phase, x| Command::Touch(opendhu_core::Touch { phase, x, y: 20 });
+        assert!(matches!(hu.handle(sample(Down, 1)).await, Outcome::Err(_)));
+        hu.lock().observed = FocusState::On;
+        for cmd in [sample(Move, 1), sample(Up, 1), sample(Down, u32::MAX)] {
+            assert!(matches!(hu.handle(cmd).await, Outcome::Err(_)));
+        }
+        assert!(rx.try_recv().is_err());
+        for phase in [Down, Move, Up, Down, Move] {
+            assert!(matches!(
+                hu.handle(sample(phase, 10)).await,
+                Outcome::Ok(Reply::Input(_))
+            ));
+            assert!(rx.try_recv().is_ok());
+        }
+        assert!(matches!(hu.handle(sample(Down, 1)).await, Outcome::Err(_)));
+        assert!(matches!(
+            hu.handle(Command::Tap { x: 1, y: 2 }).await,
+            Outcome::Err(_)
+        ));
+        hu.release_idle_touch().await;
+        assert!(rx.try_recv().is_err());
+        hu.pointer.lock().await.as_mut().unwrap().updated -= Duration::from_secs(6);
+        hu.release_idle_touch().await;
+        assert!(rx.try_recv().is_ok());
+        assert!(hu.pointer.lock().await.is_none());
+        hu.release_idle_touch().await;
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

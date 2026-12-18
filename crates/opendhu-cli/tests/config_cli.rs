@@ -76,7 +76,12 @@ fn project_config_starts_dhu_with_its_relative_ini() {
         args.lines().any(|line| line
             == format!(
                 "--config={}",
-                project.join("head-unit/nissan_leaf.ini").display()
+                // The child resolves its working directory through macOS's /tmp symlink.
+                project
+                    .canonicalize()
+                    .unwrap()
+                    .join("head-unit/nissan_leaf.ini")
+                    .display()
             )),
         "{args}"
     );

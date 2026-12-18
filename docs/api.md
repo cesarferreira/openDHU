@@ -96,6 +96,7 @@ Request bodies are JSON and reject unknown fields. Keys are camelCase.
 | `GET /v1/video` | the phone's live video as raw H.264 (native backend only) |
 | `POST /v1/daemon/shutdown` | stop the session and exit the daemon |
 | `POST /v1/input/tap` | `{"x": 400, "y": 240}`: touch a pixel of the screenshot (800×480, origin top left) |
+| `POST /v1/input/touch` | `{"phase":"down","x":400,"y":240}`: one live pointer sample (`down`, `move`, `up`) |
 | `POST /v1/input/swipe` | `{"x1":..,"y1":..,"x2":..,"y2":..,"durationMs": 300}`: drag; 50 to 10000 ms, default 300 |
 | `POST /v1/focus/audio`, `/v1/focus/navigation`, `/v1/display/configure` | **not implemented**: always `501 unsupported` |
 
@@ -228,7 +229,12 @@ curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/v1/audio/media 
 aa audio out.wav --seconds 10        # record a channel to a WAV and print how loud it was
 ```
 
-### Touch: `POST /v1/input/tap` and `/v1/input/swipe`
+### Touch: tap, swipe and live touch
+
+For live dragging, send one `POST /v1/input/touch` per sample in order: down, zero or more moves, then up.
+Use screenshot pixels and wait for each response before sending the next sample. One pointer is shared
+across clients. While held, another down, tap or swipe is rejected. After five seconds without a sample,
+the head unit releases at the last point. Repeat a move at the same point to maintain a stationary hold.
 
 ```json
 { "operationId": "op-4", "backend": "native", "status": "accepted",
@@ -239,7 +245,7 @@ Only the native backend can touch; the DHU answers `501 unsupported`. Coordinate
 point outside 800×480 is `400`. Touch is refused (`500`-class `error`, CLI exit code 1) while the phone is not
 projecting. The best status is `accepted`: **the phone never acknowledges touch**, so whether anything on the
 screen reacted is for the caller to check, for example by comparing screenshots. The frame count in `evidence` is
-context, not proof. Events: `input.requested`, then `input.accepted` or `input.failed` (`kind` is `tap` or `swipe`).
+context, not proof. Events: `input.requested`, then `input.accepted` or `input.failed` (`kind` is `tap`, `touch` or `swipe`).
 
 ## Events
 

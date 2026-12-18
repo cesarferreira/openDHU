@@ -107,21 +107,21 @@
   </aside>
 </main>
 <footer>
-  <span id="note">Click to tap · drag to swipe · wheel to scroll</span>
+  <span id="note">Click to tap · drag to move live · wheel to scroll</span>
 </footer>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 const overlay = $("overlay"), logEl = $("log");
 // A press that moves less than this many phone pixels before release is a tap.
-const TAP_SLOP = 24;
+
 let session = null, last = null, runEnded = false, serverGone = false, noteTimer = 0;
 
 function note(text) {
   $("note").classList.remove("bad");
   $("note").textContent = text;
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => { $("note").textContent = "Click to tap · drag to swipe · wheel to scroll"; }, 3000);
+  noteTimer = setTimeout(() => { $("note").textContent = "Click to tap · drag to move live · wheel to scroll"; }, 3000);
 }
 
 async function post(path, body, label) {
@@ -132,6 +132,7 @@ async function post(path, body, label) {
     const how = j.status === "accepted" ? "sent" : j.status === "observed" ? "phone confirmed" : j.status;
     note(r.ok ? `${label}: ${how}` : `${label} failed: ${j.error || r.status}`);
     if (!r.ok) $("note").classList.add("bad");
+    return r.ok;
   } catch (e) {
     note(`${label}: ${e.message}`);
   }
@@ -268,32 +269,57 @@ function phonePoint(ev) {
           Math.min(session.height - 1, Math.round(y * session.height))];
 }
 
-let press = null;
-$("screen-wrap").addEventListener("pointerdown", (ev) => {
+// Keep down/up ordered even across rapid clicks. While a request is in flight,
+// replace pending movement rather than replaying a backlog after release.
+const surface = $("screen-wrap");
+let press = null, touches = Promise.resolve();
+function sendTouch(p, phase) {
+  touches = touches.then(async () => {
+    if (p.failed || p.session !== session?.id) return;
+    if (phase === "move") p.queued = false;
+    const [x, y] = phase === "down" ? p.start : p.at;
+    const ok = await post("/api/touch", { phase, x, y }, "touch");
+    if (!ok && phase === "down") p.failed = true;
+  });
+}
+function moveTouch(p) {
+  if (p.queued || p.failed) return;
+  p.queued = true;
+  sendTouch(p, "move");
+}
+function dragPoint(ev) {
+  const r = screen.getBoundingClientRect();
+  return phonePoint({
+    clientX: Math.min(Math.max(ev.clientX, r.left), r.right),
+    clientY: Math.min(Math.max(ev.clientY, r.top), r.bottom),
+  });
+}
+surface.addEventListener("pointerdown", ev => {
   const at = phonePoint(ev);
-  if (!at) return;
+  if (!at || press || ev.button !== 0) return;
   screen.setPointerCapture(ev.pointerId);
-  press = { at, since: performance.now() };
+  press = { id: ev.pointerId, session: session.id, start: at, at };
+  sendTouch(press, "down");
   ev.preventDefault();
 });
-$("screen-wrap").addEventListener("pointerup", (ev) => {
-  if (!press) return;
-  const from = press.at, held = performance.now() - press.since;
-  press = null;
-  const r = screen.getBoundingClientRect();
-  // Clamp to the picture, so a drag that ends outside it still swipes to the edge.
-  const to = phonePoint({
-    clientX: Math.min(Math.max(ev.clientX, r.left), r.right - 1),
-    clientY: Math.min(Math.max(ev.clientY, r.top), r.bottom - 1),
-  });
-  if (!to) return;
-  if (Math.max(Math.abs(from[0] - to[0]), Math.abs(from[1] - to[1])) < TAP_SLOP) {
-    post("/api/tap", { x: from[0], y: from[1] }, "tap");
-  } else {
-    post("/api/swipe", { from, to, durationMs: Math.round(Math.min(Math.max(held, 100), 1500)) }, "swipe");
-  }
+surface.addEventListener("pointermove", ev => {
+  if (press?.id !== ev.pointerId) return;
+  press.at = dragPoint(ev) || press.at;
+  moveTouch(press);
 });
-$("screen-wrap").addEventListener("pointercancel", () => { press = null; });
+function releaseTouch(ev) {
+  if (!press || (ev.pointerId != null && press.id !== ev.pointerId)) return;
+  if (ev.type === "pointerup") press.at = dragPoint(ev) || press.at;
+  sendTouch(press, "up");
+  press = null;
+}
+for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  surface.addEventListener(name, releaseTouch);
+}
+window.addEventListener("blur", releaseTouch);
+window.addEventListener("pagehide", releaseTouch);
+// Keep a stationary hold alive; a vanished tab stops refreshing the idle timer.
+setInterval(() => { if (press && !press.failed) moveTouch(press); }, 2000);
 
 // One scroll at a time: the daemon runs input in order, so wheel events (a trackpad sends dozens
 // per flick) that queued up would replay as a long run of swipes, with taps stuck behind them.
@@ -301,7 +327,7 @@ let wheelBusy = false;
 $("screen-wrap").addEventListener("wheel", (ev) => {
   ev.preventDefault();
   const at = phonePoint(ev);
-  if (!at || wheelBusy) return;
+  if (!at || press || wheelBusy) return;
   wheelBusy = true;
   const reach = Math.floor(session.height / 3), h = session.height - 1;
   const lo = Math.max(0, at[1] - reach / 2), hi = Math.min(h, at[1] + reach / 2);

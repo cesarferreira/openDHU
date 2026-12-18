@@ -36,6 +36,7 @@ pub enum Command {
         x: u32,
         y: u32,
     },
+    Touch(opendhu_core::Touch),
     Swipe {
         x1: u32,
         y1: u32,
@@ -199,6 +200,11 @@ mod tests {
                 path: "/tmp/a b.png".into(),
             },
             Command::Tap { x: 1, y: 2 },
+            Command::Touch(opendhu_core::Touch {
+                phase: opendhu_core::TouchPhase::Move,
+                x: 3,
+                y: 4,
+            }),
             Command::Swipe {
                 x1: 1,
                 y1: 2,
