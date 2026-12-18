@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Add an opt-in terminal dashboard with host-provided logs, controls and shortcuts alongside live projection.
+
 ## [0.9.1]
 
 ### 🐛 Bug Fixes

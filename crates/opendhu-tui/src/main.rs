@@ -2,6 +2,7 @@
 //! protocol; mouse and keys go to the daemon like the desktop window's. It needs a terminal that
 //! speaks that protocol (kitty, Ghostty, WezTerm).
 
+mod dashboard;
 mod encoder;
 mod kitty;
 mod layout;
@@ -53,6 +54,7 @@ pub enum Msg {
     /// One line of the test run's progress, and the end of the run.
     Log(String),
     LogEnd,
+    Dashboard(String, String),
     /// The daemon to follow changed.
     Runtime,
 }
@@ -78,11 +80,23 @@ fn main() -> ExitCode {
 }
 
 fn run() -> io::Result<()> {
-    let terminal = Terminal::enter()?;
     let (tx, rx) = mpsc::channel();
+    let dashboard = match std::env::args().nth(1).as_deref() {
+        Some("--dashboard-version") => {
+            println!("1");
+            return Ok(());
+        }
+        Some("--dashboard") => Some(dashboard::Dashboard::open(tx.clone())?),
+        _ => None,
+    };
+    let terminal = Terminal::enter()?;
     spawn_input(tx.clone());
     spawn_status(tx.clone());
-    let log = spawn_log(tx.clone());
+    let log = if dashboard.is_some() {
+        Some(Log::default())
+    } else {
+        spawn_log(tx.clone())
+    };
     let (jobs, work) = mpsc::channel();
     let link = Link::detect();
     let mut canvas = kitty::Canvas::default();
@@ -93,7 +107,7 @@ fn run() -> io::Result<()> {
     thread::scope(|scope| {
         let results = tx.clone();
         scope.spawn(move || encoder::run(canvas, work, results));
-        let mut app = App::new(tx, &terminal, log, jobs, link);
+        let mut app = App::new(tx, &terminal, log, jobs, link, dashboard);
         loop {
             match rx.recv_timeout(app.wait()) {
                 Ok(msg) => {
@@ -295,6 +309,7 @@ struct App<'a> {
     /// What is on screen now, so a change redraws and an unchanged tick draws nothing.
     drawn: Option<(term::Size, Layout, Chrome)>,
     log: Option<Log>,
+    dashboard: Option<dashboard::Dashboard>,
     jobs: Sender<encoder::Job>,
     encoding: bool,
     ready: Option<io::Result<Vec<u8>>>,
@@ -314,6 +329,7 @@ impl<'a> App<'a> {
         log: Option<Log>,
         jobs: Sender<encoder::Job>,
         link: Link,
+        dashboard: Option<dashboard::Dashboard>,
     ) -> Self {
         Self {
             video: video::Video::new(tx.clone()),
@@ -326,6 +342,7 @@ impl<'a> App<'a> {
             scrolling: Arc::default(),
             drawn: None,
             log,
+            dashboard,
             jobs,
             encoding: false,
             ready: None,
@@ -354,7 +371,9 @@ impl<'a> App<'a> {
     }
 
     fn log_rows(&self, size: term::Size) -> u32 {
-        if self.log.is_some() {
+        if let Some(d) = &self.dashboard {
+            d.pane.rows(size)
+        } else if self.log.is_some() {
             layout::log_rows(size)
         } else {
             0
@@ -417,6 +436,12 @@ impl<'a> App<'a> {
                     }
                 }
             }
+            Msg::Dashboard(kind, text) => {
+                if let Some(d) = &mut self.dashboard {
+                    d.update(&kind, text);
+                }
+            }
+            Msg::LogEnd if self.dashboard.is_some() => return true,
             Msg::LogEnd => {
                 if let Some(log) = &mut self.log {
                     log.ended = true;
@@ -437,6 +462,23 @@ impl<'a> App<'a> {
             }
             Event::PixelMouse(false) => {}
             Event::Char('q') => return true,
+            Event::Char(c) if self.dashboard.is_some() && c != 'S' && c != 's' => {
+                let d = self.dashboard.as_mut().unwrap();
+                match c {
+                    'f' => d.pane.toggle(dashboard::Pane::Hidden),
+                    'l' => d.pane.toggle(dashboard::Pane::Expanded),
+                    _ if d.keys.contains(c) => {
+                        if d.key(c).is_err() {
+                            return true;
+                        }
+                    }
+                    _ => {
+                        if let Some(key) = key_for_char(c) {
+                            self.key(key);
+                        }
+                    }
+                }
+            }
             Event::Char('f') => {
                 let on = matches!(
                     self.status,
@@ -450,7 +492,7 @@ impl<'a> App<'a> {
                         .and_then(|r| checked(r.result.status, &r.result.evidence))
                 });
             }
-            Event::Char('S') => {
+            Event::Char(c) if c == 'S' || (c == 's' && self.dashboard.is_some()) => {
                 let path = format!("aa-screenshot-{}.png", unix_seconds());
                 let note = path.clone();
                 self.act(&format!("saved {note}"), move |c| {
@@ -601,7 +643,8 @@ impl<'a> App<'a> {
         self.video.tick(layout.decode_size(self.link.max_width));
 
         let chrome = self.chrome(size);
-        let changed = self.drawn.as_ref().map(|(s, l, _)| (*s, *l)) != Some((size, layout));
+        let changed = self.drawn.as_ref().map(|(s, l, c)| (*s, *l, c.log.len()))
+            != Some((size, layout, chrome.log.len()));
         if changed {
             out.write_all(b"\x1b[2J\x1b_Ga=d,d=A,q=2\x1b\\")?;
             self.reset = true;
@@ -661,6 +704,7 @@ impl<'a> App<'a> {
             Some(Status::Stopping) => "stopping session".to_string(),
             Some(Status::Running { summary, .. }) => summary.clone(),
             // `aa test` boots its own device after building, so there is nothing to start by hand.
+            None if self.dashboard.is_some() => "waiting for projection".to_string(),
             None if self.log.is_some() && !running => "test run finished; no session".to_string(),
             None if running => "waiting for the test run to start a session".to_string(),
             None => "no session; start one with `aa session start`".to_string(),
@@ -695,6 +739,20 @@ impl<'a> App<'a> {
             ),
             (None, false) => footer_line(HINTS, None, &right, size.cols),
         };
+        let footer = if let Some(d) = &self.dashboard {
+            if size.cols < 14 {
+                fit(" q detach", size.cols)
+            } else {
+                footer_line(
+                    &[("q", "detach")],
+                    Some(&fit(&d.hints, size.cols - 14)),
+                    "",
+                    size.cols,
+                )
+            }
+        } else {
+            footer
+        };
         let pane = self.log_rows(size) as usize;
         let behind = self
             .log
@@ -715,6 +773,29 @@ impl<'a> App<'a> {
             tail.resize(pane, String::new());
             tail
         });
+        if let Some(d) = &self.dashboard {
+            let mut log = log;
+            let name = if d.panel.is_empty() {
+                "Logs"
+            } else {
+                log.clone_from(&d.panel);
+                log.resize(pane, String::new());
+                "Controls"
+            };
+            let status = self
+                .note
+                .as_ref()
+                .map_or(d.status.as_str(), |(n, _)| n.as_str());
+            return Chrome {
+                header: format!(" {} · {link} · {video}", d.title),
+                rule: format!(
+                    "\x1b[1;36m{}\x1b[0m",
+                    fit(&format!(" ── {name} · {status}"), size.cols)
+                ),
+                log,
+                footer,
+            };
+        }
         Chrome {
             header: format!(" openDHU · {link}"),
             footer,

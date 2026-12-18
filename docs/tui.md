@@ -19,6 +19,20 @@ one first, with the same options and `opendhu.yaml` settings as `aa session star
 `--resolution`, `--reverse` and the rest), and stops that session when you quit. Start options given while a
 session is already running are ignored, with a note.
 
+## Embedding a dashboard
+
+A launcher can start `opendhu-tui --dashboard` directly **after** starting a session.
+Use inherited terminal stdin/stdout and a duplex Unix socket on fd 3. The viewer
+renders the video, handles mouse input and resize, and leaves the session running
+on detach. Probe `opendhu-tui --dashboard-version` with stdin closed: it prints `1`.
+
+Send UTF-8 lines of `field<TAB>value`. Fields are `title` (header), `status` (divider),
+`hints` (footer), `log` (append one line), `panel` (tab-separated rows replacing the log;
+empty restores it) and `keys` (characters to return to the launcher, one per line).
+The viewer reserves `f` for fullscreen, `l` for expanding the pane, `s`/`S` for screenshots
+and `q` for detach. Closing the socket also exits the viewer. Standalone
+`aa tui` keeps its usual controls.
+
 ## Controls
 
 | Input | Action |
