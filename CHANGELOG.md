@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0]
+
+### 🚀 Features
+
+- *(web)* Follow the pointer while dragging the Android Auto screen ([#21](https://github.com/cesarferreira/openDHU/issues/21))
 ## [0.10.2]
 
 ### 🐛 Bug Fixes
