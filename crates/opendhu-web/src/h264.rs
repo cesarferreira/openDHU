@@ -73,7 +73,8 @@ impl Pictures {
                     at
                 };
                 if let Some(key) = self.picture.take() {
-                    let (payload, origin) = opendhu_native::crop::keep_origin_stream(&self.buf[start..end]);
+                    let (payload, origin) =
+                        opendhu_native::crop::keep_origin_stream(&self.buf[start..end]);
                     if let Some((x, y)) = origin {
                         self.origin = (x as u16, y as u16);
                     }

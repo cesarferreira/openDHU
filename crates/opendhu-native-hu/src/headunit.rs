@@ -22,8 +22,8 @@ use opendhu_native::protocol::{
 };
 use std::sync::Arc;
 
-use opendhu_native::crop::{self, Crop};
 use crate::screenshot;
+use opendhu_native::crop::{self, Crop};
 
 /// How long to wait for the phone to confirm a focus change. Measured on a Pixel 6: about 0.5 s
 /// for a release and a few ms for a take-back.
