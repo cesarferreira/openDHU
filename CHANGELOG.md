@@ -2,10 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.10.0]
 
-- Add an opt-in terminal dashboard with host-provided logs, controls and shortcuts alongside live projection.
+### 🚀 Features
 
+- *(tui)* Add an embeddable dashboard with host controls and live logs
 ## [0.9.1]
 
 ### 🐛 Bug Fixes
