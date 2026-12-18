@@ -112,6 +112,13 @@ async fn input_key(
     Ok(Json(d.key(req.key, req.long_press).await?))
 }
 
+async fn input_touch(
+    State(d): State<Daemon>,
+    AppJson(sample): AppJson<opendhu_core::Touch>,
+) -> ApiResult<InputResponse> {
+    Ok(Json(d.touch(sample).await?))
+}
+
 async fn input_swipe(
     State(d): State<Daemon>,
     AppJson(req): AppJson<SwipeRequest>,
@@ -294,6 +301,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/v1/display/configure", post(display_configure))
         .route("/v1/input/tap", post(input_tap))
         .route("/v1/input/key", post(input_key))
+        .route("/v1/input/touch", post(input_touch))
         .route("/v1/input/swipe", post(input_swipe))
         .route("/v1/screenshot", post(screenshot))
         .route("/v1/events", get(events))

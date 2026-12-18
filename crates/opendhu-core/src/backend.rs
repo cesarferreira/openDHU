@@ -46,6 +46,11 @@ pub trait HeadUnitBackend {
             "touch input is not supported by this backend".into(),
         ))
     }
+    fn touch(&mut self, _sample: crate::Touch) -> Result<InputResult> {
+        Err(Error::Unsupported(
+            "live touch is not supported by this backend".into(),
+        ))
+    }
     /// Drag from one pixel to another over `duration`.
     fn swipe(
         &mut self,

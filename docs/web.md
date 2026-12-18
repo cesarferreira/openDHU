@@ -32,7 +32,7 @@ session when you press Ctrl+C. Start options given while a session is already ru
 | Input | Action |
 | --- | --- |
 | Click | Tap |
-| Drag | Swipe, taking as long as you held the button |
+| Drag | Move the screen live while held; release to finish the gesture |
 | Wheel | Scroll |
 | `Esc` or `b` | Back |
 | `h` | Home |

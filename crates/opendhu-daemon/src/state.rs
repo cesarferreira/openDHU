@@ -296,6 +296,11 @@ impl Daemon {
             .await
     }
 
+    pub async fn touch(&self, sample: opendhu_core::Touch) -> Result<InputResponse> {
+        self.input("touch", json!(sample), move |b| b.touch(sample))
+            .await
+    }
+
     pub async fn swipe(
         &self,
         from: (u32, u32),

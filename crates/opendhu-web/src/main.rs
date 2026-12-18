@@ -122,6 +122,7 @@ fn router(app: App) -> Router {
         .route("/api/log", get(log_events))
         .route("/api/screenshot", get(screenshot))
         .route("/api/tap", post(tap))
+        .route("/api/touch", post(touch))
         .route("/api/swipe", post(swipe))
         .route("/api/key", post(key))
         .route("/api/focus", post(focus))
@@ -428,6 +429,11 @@ async fn tap(Json(t): Json<Tap>) -> Done {
     outcome(r.result.status, &r.result.evidence)
 }
 
+async fn touch(Json(sample): Json<opendhu_core::Touch>) -> Done {
+    let r = call(move |c| c.touch(sample)).await?;
+    outcome(r.result.status, &r.result.evidence)
+}
+
 async fn swipe(Json(s): Json<Swipe>) -> Done {
     let held = Duration::from_millis(s.duration_ms.clamp(50, 10_000));
     let r = call(move |c| c.swipe(s.from, s.to, held)).await?;
@@ -513,13 +519,15 @@ mod tests {
 
     #[test]
     fn page_talks_only_to_routes_that_exist() {
+        // A click is already down + up. Posting a separate tap would activate twice.
+        assert!(!PAGE.contains("/api/tap"));
         for route in [
             "/video.mjpg",
             "/video.h264",
             "/api/status",
             "/api/log",
             "/api/screenshot",
-            "/api/tap",
+            "/api/touch",
             "/api/swipe",
             "/api/key",
             "/api/focus",

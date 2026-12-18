@@ -972,6 +972,8 @@ fn touch_endpoints_validate_bodies_and_need_a_session_and_a_backend_that_can_tou
     let h = authed(&d);
     // Bad bodies are 400 before anything else is considered.
     for (path, body) in [
+        ("/v1/input/touch", r#"{"phase":"drag","x":1,"y":2}"#),
+        ("/v1/input/touch", r#"{"phase":"move","y":2}"#),
         ("/v1/input/tap", "{}"),
         ("/v1/input/tap", r#"{"x":1,"y":2,"z":3}"#),
         ("/v1/input/tap", r#"{"x":-1,"y":2}"#),
@@ -1036,6 +1038,18 @@ fn touch_on_the_native_backend_emits_input_events_and_stays_out_of_the_focus_eve
         .swipe((1, 2), (3, 4), Duration::from_millis(200))
         .unwrap();
     assert_ne!(tap.operation_id, swipe.operation_id);
+    use opendhu_core::TouchPhase::{Down, Move, Up};
+    for phase in [Down, Move, Up] {
+        let response = d
+            .client
+            .touch(opendhu_core::Touch {
+                phase,
+                x: 10,
+                y: 20,
+            })
+            .unwrap();
+        assert_eq!(response.result.status, opendhu_core::OpStatus::Accepted);
+    }
     d.client.focus_video(false).unwrap();
     let refused = d.client.tap(1, 1).unwrap_err();
     assert!(
@@ -1060,6 +1074,12 @@ fn touch_on_the_native_backend_emits_input_events_and_stays_out_of_the_focus_eve
     assert_eq!(
         input,
         [
+            "input.requested",
+            "input.accepted",
+            "input.requested",
+            "input.accepted",
+            "input.requested",
+            "input.accepted",
             "input.requested",
             "input.accepted",
             "input.requested",

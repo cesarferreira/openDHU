@@ -79,7 +79,7 @@ while IFS= read -r line; do
         *) log stream-off; stop_stream;;
       esac
       echo "{\"id\":$id,\"ok\":{\"type\":\"done\"}}";;
-    tap|swipe|key)
+    tap|touch|swipe|key)
       if [ "$observed" = off ]; then
         echo "{\"id\":$id,\"err\":{\"kind\":\"other\",\"message\":\"The phone is not projecting - nothing to touch.\"}}"
       else
