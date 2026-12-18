@@ -34,6 +34,26 @@ The viewer reserves `f` for fullscreen, `l` for expanding the pane, `s`/`S` for 
 and `q` for detach. Closing the socket also exits the viewer. Standalone
 `aa tui` keeps its usual controls.
 
+### Optional host rendering
+
+For custom styling, keep sending the normal fields as a fallback. Send `surface<TAB>1`
+on fd 3 to request viewport updates. Older viewers ignore this field. A supporting
+viewer responds with tab-separated `viewport`, columns, pane rows, scroll offset,
+projected screen size and current notification. A zero-height pane means fullscreen.
+
+Respond with `paint`, columns, header, divider, footer and one field per pane row,
+all tab-separated on one line. Provide cell-clipped rows, not an entire terminal
+frame. Only numeric ANSI SGR styling is accepted. The viewer rejects cursor moves,
+OSC and graphics commands and ignores frames with stale dimensions. The viewer
+retains exclusive control of the video area, touch mapping and keyboard input.
+
+To use the spacer above the footer as an instrument strip, request `surface<TAB>2`.
+The last viewport field after the notification confirms the negotiated version.
+For version 2 only, append one extra row to `paint` when the pane is visible.
+The viewer sends `fps<TAB>number` once per second for actual video writes, excluding
+unchanged frames. Older viewers may send no version or ignore the request; keep
+the plain dashboard fields as a fallback.
+
 ## Controls
 
 | Input | Action |

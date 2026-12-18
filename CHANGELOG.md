@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Let dashboard hosts style the header, tabs, panels and footer and display measured video update rates while the viewer keeps control of video and input.
+
 - Highlight panel headings and numbered controls without shifting aligned columns.
 - Highlight all dashboard shortcuts like the detach key, keeping shortcuts intact on narrow terminals.
 
