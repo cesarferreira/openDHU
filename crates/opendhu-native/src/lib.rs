@@ -4,6 +4,7 @@
 //! separate process keeps the third-party protocol crate's panics out of the daemon, and the child
 //! exits when this side closes its stdin, so a killed daemon never leaves a head unit behind.
 
+pub mod crop;
 pub mod dhu_ini;
 pub mod protocol;
 

@@ -95,6 +95,54 @@ fn next_nal(data: &[u8]) -> Option<(usize, usize)> {
 
 /// One SPS NAL unit (header byte first, no start code) with `crop` added to its frame cropping.
 fn crop_sps(nal: &[u8], crop: Crop) -> Option<Vec<u8>> {
+    rewrite_cropping(nal, |old, (unit_x, unit_y)| {
+        [
+            old[0] + crop.left / unit_x,
+            old[1] + crop.right.div_ceil(unit_x),
+            old[2] + crop.top / unit_y,
+            old[3] + crop.bottom.div_ceil(unit_y),
+        ]
+    })
+    .map(|(sps, _)| sps)
+}
+
+/// Rewrite the SPS so a decoder that ignores the left and top crop offsets (Chrome's WebCodecs on
+/// macOS) still gets the whole picture: those offsets become zero and the picture grows by them.
+/// Returns the SPS and the (left, top) pixels the viewer must skip when drawing.
+pub fn keep_origin_sps(nal: &[u8]) -> Option<(Vec<u8>, (u32, u32))> {
+    rewrite_cropping(nal, |old, _| [0, old[1], 0, old[3]])
+}
+
+pub fn keep_origin_stream(data: &[u8]) -> (Vec<u8>, Option<(u32, u32)>) {
+    let mut out = Vec::with_capacity(data.len() + 8);
+    let mut origin = None;
+    let mut rest = data;
+    while let Some((start, header)) = next_nal(rest) {
+        let end = next_nal(&rest[header..]).map_or(rest.len(), |(s, _)| header + s);
+        let body = &rest[header..end];
+        if body.first().is_some_and(|b| b & 0x1f == 7) {
+            out.extend_from_slice(&rest[..header]);
+            match keep_origin_sps(body) {
+                Some((sps, o)) => {
+                    origin = Some(o);
+                    out.extend_from_slice(&sps);
+                }
+                None => out.extend_from_slice(body),
+            }
+        } else {
+            out.extend_from_slice(&rest[..start]);
+            out.extend_from_slice(&rest[start..end]);
+        }
+        rest = &rest[end..];
+    }
+    out.extend_from_slice(rest);
+    (out, origin)
+}
+
+fn rewrite_cropping(
+    nal: &[u8],
+    new_offsets: impl Fn([u32; 4], (u32, u32)) -> [u32; 4],
+) -> Option<(Vec<u8>, (u32, u32))> {
     let (&header, escaped) = nal.split_first()?;
     let rbsp = unescape(escaped);
     let mut r = Reader::new(&rbsp);
@@ -161,12 +209,8 @@ fn crop_sps(nal: &[u8], crop: Crop) -> Option<Vec<u8>> {
         2 => (2, 2 - u32::from(frame_mbs_only)),
         _ => (1, 2 - u32::from(frame_mbs_only)),
     };
-    let new = [
-        old[0] + crop.left / unit_x,
-        old[1] + crop.right.div_ceil(unit_x),
-        old[2] + crop.top / unit_y,
-        old[3] + crop.bottom.div_ceil(unit_y),
-    ];
+    let new = new_offsets(old, (unit_x, unit_y));
+    let origin = (old[0] * unit_x, old[2] * unit_y);
 
     // The rest of the SPS (the VUI) is copied bit for bit, up to the RBSP stop bit.
     let stop = rbsp_stop_bit(&rbsp)?;
@@ -183,7 +227,7 @@ fn crop_sps(nal: &[u8], crop: Crop) -> Option<Vec<u8>> {
     w.bit(true);
     let mut out = vec![header];
     out.extend(escape(&w.finish()));
-    Some(out)
+    Some((out, origin))
 }
 
 fn skip_scaling_list(r: &mut Reader, size: usize) -> Option<()> {

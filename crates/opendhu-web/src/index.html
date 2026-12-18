@@ -30,9 +30,9 @@
   main { display: grid; grid-template-columns: 1fr; min-height: 0; }
   main.with-log { grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); }
   #stage { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px 16px; gap: 12px; }
-  #screen-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
+  #screen-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; container-type: size; }
   .picture:not([hidden]) {
-    display: block; max-width: 100%; max-height: 100%; background: #000;
+    display: block; flex: none; width: min(100cqw, 100cqh * var(--ratio, 1.6667)); height: auto; background: #000;
     border-radius: 8px; box-shadow: 0 0 0 1px var(--line); cursor: crosshair;
     user-select: none; -webkit-user-drag: none; touch-action: none;
   }
@@ -157,6 +157,7 @@ function connectVideo() {
     jpeg.hidden = element !== jpeg;
     canvas.hidden = element !== canvas;
     screen.style.aspectRatio = `${session.width} / ${session.height}`;
+    document.documentElement.style.setProperty("--ratio", session.width / session.height);
     showOverlay();
   }
   function fallback() {
@@ -183,7 +184,7 @@ async function decodeVideo(parent) {
   parent.addEventListener("abort", stop, { once: true });
   // A decoder may accept a configuration but never produce a picture.
   const timeout = setTimeout(stop, 5000);
-  let decoder;
+  let decoder, origin = [0, 0];
   try {
     const ctx = canvas.getContext("2d", { alpha: false });
     decoder = new VideoDecoder({
@@ -191,7 +192,7 @@ async function decodeVideo(parent) {
       output(frame) {
         try {
           if (stream.signal.aborted) return;
-          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+          ctx.drawImage(frame, origin[0], origin[1], canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
           if (!painted) {
             clearTimeout(timeout);
             painted = true;
@@ -222,8 +223,10 @@ async function decodeVideo(parent) {
     }
     let timestamp = 0;
     while (!stream.signal.aborted) {
-      const header = await read(8);
-      const size = new DataView(header.buffer).getUint32(0);
+      const header = await read(12);
+      const view = new DataView(header.buffer);
+      origin = [view.getUint16(8), view.getUint16(10)];
+      const size = view.getUint32(0);
       if (!size || size > 16 * 1024 * 1024) throw Error("invalid picture length");
       const data = await read(size);
       if (decoder.state === "unconfigured") {
