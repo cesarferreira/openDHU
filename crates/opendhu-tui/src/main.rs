@@ -307,7 +307,7 @@ struct App<'a> {
     /// and hold up taps behind them.
     scrolling: Arc<AtomicBool>,
     /// What is on screen now, so a change redraws and an unchanged tick draws nothing.
-    drawn: Option<(term::Size, Layout, Chrome)>,
+    drawn: Option<(term::Size, Layout, Arc<Chrome>)>,
     log: Option<Log>,
     dashboard: Option<dashboard::Dashboard>,
     jobs: Sender<encoder::Job>,
@@ -647,7 +647,27 @@ impl<'a> App<'a> {
         let layout = self.layout_in(size);
         self.video.tick(layout.decode_size(self.link.max_width));
 
-        let chrome = self.chrome(size);
+        let pane = self.log_rows(size) as usize;
+        let screen = self.screen();
+        if let Some(d) = &mut self.dashboard {
+            let scroll = self
+                .log
+                .as_ref()
+                .map_or(0, |l| l.scroll.min(l.lines.len().saturating_sub(pane)));
+            d.viewport(
+                size.cols,
+                pane,
+                scroll,
+                screen,
+                self.note.as_ref().map_or("", |(n, _)| n.as_str()),
+            )?;
+        }
+        let surface = self.dashboard.as_ref().and_then(|d| {
+            d.surface
+                .as_ref()
+                .filter(|(cols, c)| *cols == size.cols && c.log.len() == d.surface_rows(pane))
+        });
+        let chrome = surface.map_or_else(|| Arc::new(self.chrome(size)), |(_, c)| Arc::clone(c));
         let changed = self.drawn.as_ref().map(|(s, l, c)| (*s, *l, c.log.len()))
             != Some((size, layout, chrome.log.len()));
         if changed {
@@ -658,16 +678,17 @@ impl<'a> App<'a> {
         }
         if changed || self.drawn.as_ref().is_none_or(|(_, _, c)| *c != chrome) {
             let rows = size.rows.max(1);
-            write!(out, "\x1b[1;1H\x1b[2K{}", fit(&chrome.header, size.cols))?;
+            write!(out, "\x1b[1;1H\x1b[2K{}", chrome.header)?;
             write!(out, "\x1b[{rows};1H\x1b[2K{}", chrome.footer)?;
-            let pane = self.log_rows(size) as usize;
             if pane > 0 {
                 let rule = rows as usize - pane - 2;
                 write!(out, "\x1b[{rule};1H\x1b[2K{}", chrome.rule)?;
             }
             for (i, line) in chrome.log.iter().enumerate() {
                 let row = rows as usize - pane - 1 + i;
-                let text = if self.dashboard.as_ref().is_some_and(|d| !d.panel.is_empty()) {
+                let text = if surface.is_some() {
+                    line.clone()
+                } else if self.dashboard.as_ref().is_some_and(|d| !d.panel.is_empty()) {
                     panel_line(line, size.cols)
                 } else {
                     styled(line, size.cols)
@@ -681,6 +702,9 @@ impl<'a> App<'a> {
             if !self.reset && !bytes.is_empty() {
                 out.write_all(&bytes)?;
                 out.flush()?;
+                if let Some(d) = &mut self.dashboard {
+                    d.painted_frame();
+                }
             }
         }
         if self.wait().is_zero() {
@@ -787,7 +811,7 @@ impl<'a> App<'a> {
                 .as_ref()
                 .map_or(d.status.as_str(), |(n, _)| n.as_str());
             return Chrome {
-                header: format!(" {} · {link} · {video}", d.title),
+                header: fit(&format!(" {} · {link} · {video}", d.title), size.cols),
                 rule: format!(
                     "\x1b[1;36m{}\x1b[0m",
                     fit(&format!(" ── {name} · {status}"), size.cols)
@@ -797,7 +821,7 @@ impl<'a> App<'a> {
             };
         }
         Chrome {
-            header: format!(" openDHU · {link}"),
+            header: fit(&format!(" openDHU · {link}"), size.cols),
             footer,
             rule,
             log,

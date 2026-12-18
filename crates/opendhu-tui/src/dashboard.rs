@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::FromRawFd;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 #[derive(Default, PartialEq, Debug)]
 pub enum Pane {
@@ -28,6 +29,23 @@ impl Pane {
     }
 }
 
+struct FrameRate {
+    since: Instant,
+    frames: u32,
+}
+
+impl FrameRate {
+    fn sample(&mut self, now: Instant) -> Option<u32> {
+        let elapsed = now.duration_since(self.since);
+        if elapsed < Duration::from_secs(1) {
+            return None;
+        }
+        self.since = now;
+        let frames = std::mem::take(&mut self.frames);
+        Some((f64::from(frames) / elapsed.as_secs_f64()).round() as u32)
+    }
+}
+
 pub struct Dashboard {
     host: File,
     pub pane: Pane,
@@ -36,6 +54,9 @@ pub struct Dashboard {
     pub panel: Vec<String>,
     pub hints: String,
     pub keys: String,
+    viewport: Option<String>,
+    rate: Option<FrameRate>,
+    pub surface: Option<(u32, std::sync::Arc<crate::Chrome>)>,
 }
 
 impl Dashboard {
@@ -55,7 +76,7 @@ impl Dashboard {
                 };
                 let text: String = text
                     .chars()
-                    .filter(|c| !c.is_control() || *c == '\t')
+                    .filter(|c| !c.is_control() || *c == '\t' || (kind == "paint" && *c == '\x1b'))
                     .collect();
                 let msg = if kind == "log" {
                     Msg::Log(text.replace('\t', "    "))
@@ -76,11 +97,25 @@ impl Dashboard {
             panel: Vec::new(),
             hints: String::new(),
             keys: String::new(),
+            viewport: None,
+            rate: None,
+            surface: None,
         })
     }
 
     pub fn update(&mut self, kind: &str, text: String) {
         match kind {
+            "surface" => {
+                self.viewport = Some(String::new());
+                self.rate = (text == "2").then(|| FrameRate {
+                    since: Instant::now(),
+                    frames: 0,
+                });
+            }
+            "paint" if self.viewport.is_some() => {
+                self.surface =
+                    parse_surface(&text).map(|(width, frame)| (width, std::sync::Arc::new(frame)))
+            }
             "title" => self.title = text,
             "status" => self.status = text,
             "hints" => self.hints = text,
@@ -93,15 +128,101 @@ impl Dashboard {
         }
     }
 
+    pub fn painted_frame(&mut self) {
+        if let Some(rate) = &mut self.rate {
+            rate.frames += 1;
+        }
+    }
+
+    // Version 2 lets the host use the spacer above the footer for instruments.
+    pub fn surface_rows(&self, pane: usize) -> usize {
+        pane + usize::from(self.rate.is_some() && pane > 0)
+    }
+
+    pub fn viewport(
+        &mut self,
+        cols: u32,
+        rows: usize,
+        scroll: usize,
+        screen: (u32, u32),
+        note: &str,
+    ) -> io::Result<()> {
+        if let Some(fps) = self.rate.as_mut().and_then(|r| r.sample(Instant::now())) {
+            writeln!(self.host, "fps\t{fps}")?;
+        }
+        if let Some(last) = &mut self.viewport {
+            let note = note.replace(['\n', '\r', '\t'], " ");
+            let line = format!(
+                "viewport\t{cols}\t{rows}\t{scroll}\t{}x{}\t{note}\t{}",
+                screen.0,
+                screen.1,
+                if self.rate.is_some() { 2 } else { 1 }
+            );
+            if line != *last {
+                writeln!(self.host, "{line}")?;
+                *last = line;
+            }
+        }
+        Ok(())
+    }
+
     pub fn key(&mut self, key: char) -> io::Result<()> {
         writeln!(self.host, "{key}")
     }
+}
+
+// The host may supply colors, never cursor moves, OSC, images or other commands.
+fn parse_surface(text: &str) -> Option<(u32, crate::Chrome)> {
+    for escape in text.split('\x1b').skip(1) {
+        let (params, _) = escape.strip_prefix('[')?.split_once('m')?;
+        if params.len() > 64 || !params.bytes().all(|c| c.is_ascii_digit() || c == b';') {
+            return None;
+        }
+    }
+    let mut fields = text.split('\t');
+    let cols = fields.next()?.parse().ok()?;
+    let reset = |s: &str| format!("{s}\x1b[0m");
+    Some((
+        cols,
+        crate::Chrome {
+            header: reset(fields.next()?),
+            rule: reset(fields.next()?),
+            footer: reset(fields.next()?),
+            log: fields.map(reset).collect(),
+        },
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::layout::{LOG_CHROME_ROWS, Layout};
+
+    #[test]
+    fn rate_uses_the_actual_interval_and_resets_when_idle() {
+        let now = Instant::now();
+        let mut rate = FrameRate {
+            since: now,
+            frames: 45,
+        };
+        assert_eq!(rate.sample(now + Duration::from_millis(700)), None);
+        assert_eq!(rate.sample(now + Duration::from_millis(1500)), Some(30));
+        assert_eq!(rate.sample(now + Duration::from_millis(2500)), Some(0));
+    }
+
+    #[test]
+    fn surface_allows_style_but_rejects_terminal_commands() {
+        let (_, frame) = parse_surface("80\t\x1b[38;2;0;255;51mTitle\tTabs\tKeys\tRow").unwrap();
+        assert_eq!(frame.log, ["Row\x1b[0m"]);
+        for command in [
+            "\x1b[2J",
+            "\x1b]52;c;secret",
+            "\x1b_Gm",
+            "\x1b[1;2Hhello\x1b[0m",
+        ] {
+            assert!(parse_surface(&format!("80\theader\t{command}\tfooter")).is_none());
+        }
+    }
 
     #[test]
     fn log_modes_reserve_space_and_keep_mouse_hits_inside_the_video() {
