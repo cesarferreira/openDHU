@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Highlight panel headings and numbered controls without shifting aligned columns.
+- Highlight all dashboard shortcuts like the detach key, keeping shortcuts intact on narrow terminals.
+
 ## [0.10.0]
 
 ### 🚀 Features
