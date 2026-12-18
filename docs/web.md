@@ -18,6 +18,11 @@ any free port; the address is printed either way. Each compatible tab uses WebCo
 If that fails or no frame arrives within five seconds, the tab switches to MJPEG. One `ffmpeg` process
 serves all fallback tabs and runs only while at least one needs it.
 
+On a car screen with margins ([native-backend.md](native-backend.md)) the viewer's stream keeps the left and top
+margins in the H.264 picture, because Chrome's decoder ignores an SPS left or top crop. Each picture is prefixed
+with the pixels to skip, and the page draws only the screen from it. `/video.h264` is an internal endpoint; its
+12-byte header is length, IDR flag, three AVC codec bytes, then left and top as big-endian 16-bit values.
+
 If a session is running, `aa web` shows it and leaves it running when you stop the server. If none is running,
 it starts one first, with the same options and `opendhu.yaml` settings as `aa session start`, and stops that
 session when you press Ctrl+C. Start options given while a session is already running are ignored, with a note.
