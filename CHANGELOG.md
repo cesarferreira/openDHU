@@ -2,13 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.10.1]
 
-- Let dashboard hosts style the header, tabs, panels and footer and display measured video update rates while the viewer keeps control of video and input.
+### 🚀 Features
 
-- Highlight panel headings and numbered controls without shifting aligned columns.
-- Highlight all dashboard shortcuts like the detach key, keeping shortcuts intact on narrow terminals.
-
+- *(tui)* Highlight dashboard shortcuts and numbered panel controls
+- *(tui)* Support host-rendered dashboard surfaces and video update rates
 ## [0.10.0]
 
 ### 🚀 Features
