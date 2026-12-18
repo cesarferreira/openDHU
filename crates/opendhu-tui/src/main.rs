@@ -372,7 +372,12 @@ impl<'a> App<'a> {
 
     fn log_rows(&self, size: term::Size) -> u32 {
         if let Some(d) = &self.dashboard {
-            d.pane.rows(size)
+            let rows = d.pane.rows(size);
+            if rows == 0 {
+                return 0;
+            }
+            rows.max(d.panel.len() as u32)
+                .min(size.rows.saturating_sub(5))
         } else if self.log.is_some() {
             layout::log_rows(size)
         } else {
@@ -662,7 +667,12 @@ impl<'a> App<'a> {
             }
             for (i, line) in chrome.log.iter().enumerate() {
                 let row = rows as usize - pane - 1 + i;
-                write!(out, "\x1b[{row};1H\x1b[2K{}", styled(line, size.cols))?;
+                let text = if self.dashboard.as_ref().is_some_and(|d| !d.panel.is_empty()) {
+                    panel_line(line, size.cols)
+                } else {
+                    styled(line, size.cols)
+                };
+                write!(out, "\x1b[{row};1H\x1b[2K{text}")?;
             }
             out.flush()?;
         }
@@ -739,20 +749,10 @@ impl<'a> App<'a> {
             ),
             (None, false) => footer_line(HINTS, None, &right, size.cols),
         };
-        let footer = if let Some(d) = &self.dashboard {
-            if size.cols < 14 {
-                fit(" q detach", size.cols)
-            } else {
-                footer_line(
-                    &[("q", "detach")],
-                    Some(&fit(&d.hints, size.cols - 14)),
-                    "",
-                    size.cols,
-                )
-            }
-        } else {
-            footer
-        };
+        let footer = self
+            .dashboard
+            .as_ref()
+            .map_or(footer, |d| dashboard_footer(&d.hints, size.cols));
         let pane = self.log_rows(size) as usize;
         let behind = self
             .log
@@ -819,6 +819,77 @@ fn log_rule(behind: usize, cols: u32) -> String {
     )
 }
 
+/// Host shortcuts use the same keycaps as detach. Tighten spacing before dropping
+/// whole shortcuts, and reserve the final columns for the viewer's own quit key.
+fn dashboard_footer(hints: &str, cols: u32) -> String {
+    let cols = cols as usize;
+    if cols < 3 {
+        return fit("q", cols as u32);
+    }
+    let quit = if cols >= 10 { "detach" } else { "" };
+    let mut items = Vec::new();
+    let mut words = hints.split_whitespace();
+    while let Some(key) = words.next() {
+        let label = words.next().unwrap_or_default();
+        items.push((key, label));
+    }
+    items.push(("q", quit));
+    let width = |(k, v): &(&str, &str)| k.chars().count() + v.chars().count() + 2;
+    let base = items.iter().map(width).sum::<usize>();
+    let gap = if base + 3 * items.len() <= cols {
+        "  "
+    } else {
+        " "
+    };
+    let pad = if base + (gap.len() + 1) * items.len() <= cols {
+        " "
+    } else {
+        ""
+    };
+    let mut left = cols - width(items.last().unwrap()) - pad.len();
+    let mut out = String::new();
+    for (key, label) in &items[..items.len() - 1] {
+        let need = width(&(key, label)) + pad.len() + gap.len();
+        if need > left {
+            break;
+        }
+        out.push_str(&keycap(key));
+        out.push_str(pad);
+        out.push_str(label);
+        out.push_str(gap);
+        left -= need;
+    }
+    out + &keycap("q") + pad + quit
+}
+
+/// Style plain panel text after clipping so escapes never affect column widths.
+fn panel_line(line: &str, cols: u32) -> String {
+    let text = fit(line, cols);
+    if line.chars().any(|c| c.is_ascii_uppercase())
+        && !line.chars().any(|c| c.is_ascii_lowercase())
+        && !line.contains('[')
+    {
+        return format!("\x1b[1;38;5;86m{text}\x1b[0m");
+    }
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some((before, after)) = rest.split_once('[') {
+        out.push_str(before);
+        if let [digit @ b'0'..=b'9', b']', ..] = after.as_bytes() {
+            out.push_str(&keycap(&char::from(*digit).to_string()));
+            rest = &after[2..];
+        } else {
+            out.push('[');
+            rest = after;
+        }
+    }
+    out + rest
+}
+
+fn keycap(key: &str) -> String {
+    format!("\x1b[30;48;5;86m {key} \x1b[0m")
+}
+
 /// One footer row of `key label` chips, then `right` flush to the edge. Chips that do not fit are
 /// dropped whole, never cut in half. The result carries colour codes, so it is already `cols` wide.
 fn footer_line(hints: &[(&str, &str)], message: Option<&str>, right: &str, cols: u32) -> String {
@@ -840,7 +911,7 @@ fn footer_line(hints: &[(&str, &str)], message: Option<&str>, right: &str, cols:
         None => (None, hints),
     };
     let reserved = pinned.map_or(0, chip_width);
-    let chip = |(key, label): &(&str, &str)| format!("\x1b[30;48;5;86m {key} \x1b[0m {label}  ");
+    let chip = |(key, label): &(&str, &str)| format!("{} {label}  ", keycap(key));
     for hint in rest {
         if used + chip_width(hint) + reserved > budget {
             break;
@@ -955,6 +1026,38 @@ mod tests {
         assert!(narrow.contains("touch") && !narrow.contains("screenshot"));
         assert!(narrow.contains(" q  quit"));
         assert!(narrow.trim_end().ends_with("cell mouse"));
+    }
+
+    #[test]
+    fn panel_keycaps_keep_the_columns_and_do_not_style_logs() {
+        let row = " [1] London       [5] Idle";
+        assert_eq!(
+            panel_line(row, 60),
+            format!(" {} London       {} Idle", keycap("1"), keycap("5"))
+        );
+        assert_eq!(panel_line(row, 11), format!(" {} London", keycap("1")));
+        assert_eq!(panel_line(" [ ] Dial", 40), " [ ] Dial");
+        assert_eq!(styled(row, 60), row);
+        assert!(panel_line(" MOCK GPS", 20).starts_with("\x1b[1;"));
+    }
+
+    #[test]
+    fn dashboard_highlights_every_shortcut_and_pins_detach() {
+        let hints =
+            "r Reload  R Reconnect  m Mock  g Regions  / All  l Logs  f Full  s Shot  ? Help";
+        let wide = dashboard_footer(hints, 100);
+        for key in ["r", "R", "m", "g", "/", "l", "f", "s", "?", "q"] {
+            assert!(wide.contains(&keycap(key)), "{key}: {wide:?}");
+        }
+        assert!(dashboard_footer("1-8 Action  m Logs", 50).contains(&keycap("1-8")));
+        for cols in 0..140 {
+            let line = dashboard_footer(hints, cols);
+            let plain = line.replace("\x1b[30;48;5;86m", "").replace("\x1b[0m", "");
+            assert!(plain.chars().count() <= cols as usize, "{cols}: {plain}");
+            if cols >= 3 {
+                assert!(line.contains(&keycap("q")));
+            }
+        }
     }
 
     #[test]

@@ -27,8 +27,9 @@ renders the video, handles mouse input and resize, and leaves the session runnin
 on detach. Probe `opendhu-tui --dashboard-version` with stdin closed: it prints `1`.
 
 Send UTF-8 lines of `field<TAB>value`. Fields are `title` (header), `status` (divider),
-`hints` (footer), `log` (append one line), `panel` (tab-separated rows replacing the log;
+`hints` (footer, space-separated key and label pairs such as `r Reload  m Mock`), `log` (append one line), `panel` (tab-separated rows replacing the log;
 empty restores it) and `keys` (characters to return to the launcher, one per line).
+In panels, uppercase headings and bracketed digits such as [1] are highlighted without changing their width.
 The viewer reserves `f` for fullscreen, `l` for expanding the pane, `s`/`S` for screenshots
 and `q` for detach. Closing the socket also exits the viewer. Standalone
 `aa tui` keeps its usual controls.
