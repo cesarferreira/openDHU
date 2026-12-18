@@ -141,7 +141,9 @@ phone, status, screenshots (800×480), refusal to screenshot while the phone is 
   touch coordinates are the cropped size (1042x1080 for a 1920x1080 video with `marginwidth = 878`).
   The daemon passes them to the child as `OPENDHU_NATIVE_RESOLUTION`, `OPENDHU_NATIVE_MARGINS`
   (`WIDTHxHEIGHT`) and `OPENDHU_NATIVE_DPI`. Decoders run ffmpeg with `-flags unaligned`; without
-  it ffmpeg rounds a left crop to its memory alignment and keeps part of the margin.
+  it ffmpeg rounds a left crop to its memory alignment and keeps part of the margin. Chrome's WebCodecs
+  ignores the left and top crop altogether, so `opendhu-web` zeroes those two offsets in its own copy of the
+  stream and tells the page what to skip ([web.md](web.md)).
 - **Fragile by nature.** This is an unofficial implementation of an undocumented protocol. A phone-side Android
   Auto update can break it. Run the hardware test after updating the phone.
 - **Not certified.** It is a test tool, not a car head unit.
