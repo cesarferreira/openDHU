@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.2]
+
+### 🐛 Bug Fixes
+
+- *(web)* Show the whole picture when Chrome ignores the SPS left crop ([#19](https://github.com/cesarferreira/openDHU/issues/19))
+
+### 📚 Documentation
+
+- Describe the web viewer's crop handling ([#20](https://github.com/cesarferreira/openDHU/issues/20))
 ## [0.10.1]
 
 ### 🚀 Features
