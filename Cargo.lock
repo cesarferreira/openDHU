@@ -2220,6 +2220,7 @@ dependencies = [
 name = "opendhu-native"
 version = "0.10.1"
 dependencies = [
+ "log",
  "opendhu-core",
  "serde",
  "serde_json",

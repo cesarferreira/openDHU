@@ -1,5 +1,7 @@
 //! WebCodecs takes one Annex-B access unit per decode call, not arbitrary HTTP reads.
-//! Prefix each picture with its big-endian byte length, IDR flag and three AVC codec bytes.
+//! Prefix each picture with its big-endian byte length, IDR flag, three AVC codec bytes and the
+//! big-endian left and top pixels to skip. Chrome's decoder ignores the SPS left/top crop, so those
+//! offsets are zeroed in the stream and the page applies them when drawing.
 use std::{convert::Infallible, io::Read};
 
 use axum::{body::Body, http::header, response::Response};
@@ -40,6 +42,7 @@ struct Pictures {
     buf: Vec<u8>,
     scan: usize,
     codec: [u8; 3],
+    origin: (u16, u16),
     picture: Option<bool>,
 }
 
@@ -70,11 +73,18 @@ impl Pictures {
                     at
                 };
                 if let Some(key) = self.picture.take() {
-                    let mut packet = Vec::with_capacity(8 + end - start);
-                    packet.extend_from_slice(&((end - start) as u32).to_be_bytes());
+                    let (payload, origin) =
+                        opendhu_native::crop::keep_origin_stream(&self.buf[start..end]);
+                    if let Some((x, y)) = origin {
+                        self.origin = (x as u16, y as u16);
+                    }
+                    let mut packet = Vec::with_capacity(12 + payload.len());
+                    packet.extend_from_slice(&(payload.len() as u32).to_be_bytes());
                     packet.push(u8::from(key));
                     packet.extend_from_slice(&self.codec);
-                    packet.extend_from_slice(&self.buf[start..end]);
+                    packet.extend_from_slice(&self.origin.0.to_be_bytes());
+                    packet.extend_from_slice(&self.origin.1.to_be_bytes());
+                    packet.extend_from_slice(&payload);
                     if !send(packet) {
                         return Err(());
                     }
@@ -128,7 +138,8 @@ mod tests {
             for (frame, payload, idr) in [(&frames[0], key, 1), (&frames[1], delta, 0)] {
                 assert_eq!(frame[..4], (payload.len() as u32).to_be_bytes());
                 assert_eq!(frame[4..8], [idr, 100, 0, 40]);
-                assert_eq!(&frame[8..], payload);
+                assert_eq!(frame[8..12], [0; 4]);
+                assert_eq!(&frame[12..], payload);
             }
         }
     }
